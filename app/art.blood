@@ -22,6 +22,9 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
     g.uniform_1f("u_reactive", if gentle_lights(s) { 0.55 } else { 1.0 })
     g.uniform_1f("u_motion", if gentle_lights(s) { 0.0 } else { 1.0 })
+    let video_stage = -1.0
+    match s.screen_stage { .Some(i) => video_stage = i.to_f32(), .None => {} }
+    g.uniform_1f("u_videoStage", video_stage)
     let visible: Vec<u64> = []
     for i in 0..s.stages.len() {
         if distance(s.pos, s.stages[i].center) < 155.0 { visible.push(i) }
@@ -72,6 +75,8 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     }
     g.bind_texture(0u32, 1u32, "u_trees")
     g.uniform_2f("u_treeOrigin", tx, tz)
+    g.create_texture_rgba(2u32, 0u32, 0u32, [], true, false)
+    g.bind_texture(1u32, 2u32, "u_video")
     g.draw_fullscreen()
     cmds.gpu_owned("#world", g.to_vec())
 }
@@ -83,7 +88,8 @@ in vec2 v_uv;
 out vec4 fragColor;
 uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
-uniform float u_time, u_cloudTime, u_reactive, u_motion;
+uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage;
+uniform sampler2D u_video;
 uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount;
 uniform vec4 u_music[25], u_stages[25], u_paths[50];
@@ -197,8 +203,13 @@ vec2 stageShape(vec3 a,float id) {
     float sail=max(abs(a.y-roofHeight)-.045,max(abs(a.x)-6.6,abs(a.z)-3.7));
     hit=pick(hit,vec2(sail,5.));
     hit=pick(hit,vec2(box(speakerLocal(a),vec3(.7,u_speaker.y,.65)),6.));
-    float halo=max(abs(length(a.xy-vec2(0,3.4))-1.7)-.09,abs(a.z+2.8)-.08);
-    hit=pick(hit,vec2(halo,9.));
+    if(abs(id-u_videoStage)<.5) {
+        float screen=max(max(abs(a.x)-2.7,abs(a.y-3.4)-1.51875),abs(a.z+2.8)-.06);
+        hit=pick(hit,vec2(screen,10.));
+    } else {
+        float halo=max(abs(length(a.xy-vec2(0,3.4))-1.7)-.09,abs(a.z+2.8)-.08);
+        hit=pick(hit,vec2(halo,9.));
+    }
     hit=pick(hit,vec2(box(a-vec3(0,1.05,-.6),vec3(1.8,.55,.6)),4.));
     vec3 bulb=a;
     float spacing=.8+hash(vec2(id,19.))*.25;
@@ -352,6 +363,11 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
         illumination+=vec3(1.,.46,.16)*max(dot(n,normalize(-l)),.15)*3./(1.+dot(l,l)*.5);
         illumination+=tint*(.3+m.x*6.)*exp(-length(a.xz)*.065)*exp(-p.y*.12);
     }
+    if(mat>9.5) {
+        // Undo the final gamma curve so the projected video keeps its own colours.
+        vec2 videoUV=vec2(a.x/5.4+.5, 1.-(a.y-1.88125)/3.0375);
+        return pow(texture(u_video,videoUV).rgb,vec3(1.28))*.95;
+    }
     if(mat>8.5) {
         vec3 m=music(c.z);
         return palette(id+.5*m.y)*(.4+16.*m.x+5.*m.y+4.*m.z);
@@ -431,8 +447,10 @@ void main() {
                 scene(p+vec3(0,0,e)).x-scene(p-vec3(0,0,e)).x));
         }
         col=lightAt(p,n,mat);
-        float fog=1.-exp(-t*(.015+.012*exp(-max(p.y,0.)*.32)));
-        col=mix(col,fogColor+vec3(.015,.025,.025)*noise(p.xz*.04+u_time*.009),fog);
+        if(mat<9.5) {
+            float fog=1.-exp(-t*(.015+.012*exp(-max(p.y,0.)*.32)));
+            col=mix(col,fogColor+vec3(.015,.025,.025)*noise(p.xz*.04+u_time*.009),fog);
+        }
     } else {
         col=sky(rd);
     }

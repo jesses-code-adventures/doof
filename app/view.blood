@@ -38,7 +38,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         v.id("platform"); v.hook("bush-platform")
         v.canvas { v =>
             v.id("world"); v.tabindex("0")
-            v.aria_label("Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. Escape to pause.")
+            v.aria_label("Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. F for video fullscreen near a screen. Escape to pause.")
             v.on_pointer_down(.Down); v.on_pointer_move(.Move)
             v.on_pointer_up(.Up); v.on_pointer_cancel(.Up); v.on_lost_pointer_capture(.Up)
         }
@@ -46,6 +46,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             v.id("video-screen"); v.class("video-screen")
             v.attr("autoplay", ""); v.attr("muted", ""); v.attr("loop", "")
             v.attr("playsinline", ""); v.attr("preload", "metadata")
+            v.attr("crossorigin", "anonymous")
             v.aria_hidden()
         }
         v.header { v =>
@@ -152,6 +153,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.p { v => v.text("Move"); v.kbd { v => v.text("WASD / ↑↓←→") } }
                     v.p { v => v.text("Look"); v.span { v => v.text("Mouse / drag") } }
                     v.p { v => v.text("Turn"); v.kbd { v => v.text("Q / E") } }
+                    v.p { v => v.text("Video fullscreen"); v.kbd { v => v.text("F") } }
                     v.p { v => v.text("Pause"); v.kbd { v => v.text("Esc") } }
                 }
                 v.div { v =>

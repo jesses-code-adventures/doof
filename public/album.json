@@ -6,7 +6,7 @@
     { "title": "Call me", "file": "audio/call me.mp3" },
     { "title": "Living hell remix", "file": "audio/living hell remix.mp3" },
     { "title": "Pollen", "file": "audio/pollen.mp3" },
-    { "title": "Seeing", "file": "audio/seeing.mp3", "video": "audio/seeing video.mp4" },
+    { "title": "Seeing", "file": "audio/seeing.mp3", "video": "audio/seeing video.web.mp4" },
     { "title": "Things change", "file": "audio/things change.mp3" }
   ]
 }

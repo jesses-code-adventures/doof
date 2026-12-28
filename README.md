@@ -21,6 +21,7 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 ```
 
 - **Desktop:** WASD / arrows to walk; mouse to look; Q/E to turn; Escape or Pause for settings. Click the world to recapture the mouse. Drag to look when pointer lock is unavailable.
+- **Stage video:** within 30 m of a video stage, press **F** for fullscreen; **F** or **Escape** returns to the world.
 - **Touch:** left thumb pad to walk, drag the world with the other thumb to look.
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Hiding the tab also pauses it; resume explicitly.
@@ -37,7 +38,7 @@ Edit **`public/album.json`**, then rebuild:
   "title": "Somewhere, after dark",
   "artist": "Your artist name",
   "songs": [
-    { "title": "Always there", "file": "audio/always there.mp3" },
+    { "title": "Always there", "file": "audio/always there.mp3", "video": "audio/always there.mp4" },
     { "title": "Another clearing", "file": "music/another.mp3" },
     { "title": "A remote track", "file": "https://your-bucket.s3.amazonaws.com/track.mp3" }
   ]
@@ -45,6 +46,8 @@ Edit **`public/album.json`**, then rebuild:
 ```
 
 Each entry creates a stage, not a playlist item. There is no fixed song-count limit. Clearings branch out irregularly, with varied stage orientations, canopy sizes, and bent lantern trails. Connected stages are 72 metres apart; no other stage is closer. Adding entries preserves existing stage positions. An empty songs array gives an empty bush; an empty `file` creates a silent stage.
+
+The optional `video` uses the same source rules as `file`. A nearby stage plays it on a fixed, perspective-correct screen; the video is muted and loops separately from the stage audio. Use a browser-compatible MP4 with its metadata at the start (`faststart`) for prompt streaming. Seeing is configured with the local web transcode.
 
 **Sources are ordinary URLs**, not an S3-specific API:
 
@@ -78,14 +81,15 @@ Each stage measures its own **pre-distance-filter** bass, midrange, and treble. 
 - `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
 - `site/main.blood`: Blood static site build with blood-web's `web_build.Site`.
 - `public/platform.js`: narrow browser bridge via official blood-web hooks/ports: pointer lock, streaming media, Web Audio nodes, and spectrum measurement. No world or mix-curve logic in JavaScript.
-- `public/runtime/`: unmodified blood-web DOM/GPU adapters, pinned to `0cad9e775519704e4b986a0b8c9a15ffa6078bd4`; MIT license alongside.
-- `scripts/serve.py`: local preview with HTTP byte-range support for audio.
+- `public/runtime/`: blood-web DOM/GPU adapters, based on `0cad9e775519704e4b986a0b8c9a15ffa6078bd4`; the GPU adapter adds video-frame uploads with preserved texture bindings. MIT license alongside.
+- `scripts/serve.py`: local preview with bounded HTTP byte ranges so audio streams cannot occupy all connections and starve video.
 
 ```sh
 blood check --all-errors
 blood test app/ --show-output
 blood lint
 bun tests/platform.test.mjs
+bun tests/gpu.test.mjs
 python3 -m unittest discover -s tests -p '*_test.py'
 ```
 

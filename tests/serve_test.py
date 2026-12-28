@@ -25,6 +25,12 @@ class Ranges(unittest.TestCase):
         with self.assertRaises(ValueError):
             serve.byte_range("bytes=0-", 0)
 
+    def test_open_streams_release_connections_after_one_megabyte(self):
+        self.assertEqual(serve.byte_range("bytes=0-", 10_000_000), (0, 1048575))
+        self.assertEqual(serve.byte_range("bytes=1048576-", 10_000_000), (1048576, 2097151))
+        self.assertEqual(serve.byte_range("bytes=9999999-", 10_000_000), (9999999, 9999999))
+        self.assertEqual(serve.byte_range("bytes=0-2097151", 10_000_000), (0, 2097151))
+
     def test_client_disconnect_is_not_a_server_failure(self):
         handler = object.__new__(serve.Handler)
         for error in [BrokenPipeError, ConnectionResetError]:

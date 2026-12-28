@@ -113,19 +113,8 @@ pub fn front(stage: Stage, d: f32) -> Point {
     Point { x: stage.center.x - std.f32.sin(stage.yaw) * d, z: stage.center.z + std.f32.cos(stage.yaw) * d }
 }
 
-// A festival screen floating behind the booth, where the circular halo sits (local 0, -2.8).
-pub const SCREEN_HEIGHT: f32 = 4.5
-pub const SCREEN_ASPECT: f32 = 16.0 / 9.0
+// How close you must be to a stage before its video screen lights up.
 pub const SCREEN_REACH: f32 = 30.0
-pub const SCREEN_Y: f32 = 3.4
-
-pub fn screen_center(stage: Stage) -> Point {
-    let s = stage.scale
-    Point {
-        x: stage.center.x + 2.8 * std.f32.sin(stage.yaw) * s,
-        z: stage.center.z - 2.8 * std.f32.cos(stage.yaw) * s,
-    }
-}
 
 pub fn local(p: Point, stage: Stage) -> Point {
     let x = p.x - stage.center.x

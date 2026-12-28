@@ -264,6 +264,35 @@ export function applyGpu(canvas, bytes, onContextEvent) {
       const rgba = blobRef();
       const linear = bytes[p++] === 1;
       const repeat = bytes[p++] === 1;
+      // Sentinel (w=0,h=0): upload the current frame of the stage video element.
+      if (w === 0 && h === 0) {
+        // Uploads must not replace the vegetation sampler's binding.
+        const binding = gl.getParameter(gl.TEXTURE_BINDING_2D);
+        try {
+          let entry = st.textures.get(id);
+          if (!entry) {
+            const tex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+            entry = { tex, w: 0, h: 0, videoTime: -1 };
+            st.textures.set(id, entry);
+          }
+          const vid = document.querySelector("#video-screen");
+          if (vid && vid.readyState >= 2 && vid.videoWidth > 0 && vid.currentTime !== entry.videoTime) {
+            gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid);
+            entry.videoTime = vid.currentTime;
+            entry.w = vid.videoWidth; entry.h = vid.videoHeight;
+          }
+        } finally {
+          gl.bindTexture(gl.TEXTURE_2D, binding);
+        }
+        continue;
+      }
       const old = st.textures.get(id);
       if (old) gl.deleteTexture(old.tex);
       const tex = gl.createTexture();

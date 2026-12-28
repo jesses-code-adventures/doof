@@ -94,6 +94,15 @@ function lock(rig) {
   try { canvas?.requestPointerLock?.()?.catch?.(() => {}); } catch {}
 }
 
+function fullscreen(rig, on) {
+  rig.ctx.push("fullscreen", on ? "1" : "0");
+  if (on) {
+    rig.videoEl.requestFullscreen().catch(() => rig.ctx.push("fullscreen", "0"));
+  } else if (document.fullscreenElement === rig.videoEl) {
+    document.exitFullscreen().catch(() => rig.ctx.push("fullscreen", "1"));
+  }
+}
+
 const hook = {
   mounted(el, ctx) {
     const rig = { el, ctx, tracks: [], videoEl: el.querySelector("#video-screen"), paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
@@ -108,6 +117,7 @@ const hook = {
     }, { signal });
     document.addEventListener("fullscreenchange", () => {
       ctx.push("fullscreen", document.fullscreenElement === rig.videoEl ? "1" : "0");
+      if (!document.fullscreenElement && !rig.paused) lock(rig);
     }, { signal });
     document.addEventListener("mousemove", (ev) => {
       if (document.pointerLockElement === canvas && !rig.paused)
@@ -126,7 +136,14 @@ const hook = {
       if (ev.target.id === "pause-menu") { ev.preventDefault(); ctx.push("resume"); }
     }, { capture: true, signal });
     window.addEventListener("keydown", (ev) => {
-      if ((ev.key === "Escape" || ev.code === "Escape") && rig.started && !rig.paused) {
+      if ((ev.code === "KeyF" || ev.key?.toLowerCase() === "f") && !rig.paused && rig.videoVisible) {
+        // Fullscreen requires the native key gesture, not the queued WASM port.
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (!ev.repeat && rig.videoEl?.requestFullscreen) fullscreen(rig, document.fullscreenElement !== rig.videoEl);
+        return;
+      }
+      if ((ev.key === "Escape" || ev.code === "Escape") && rig.started && !rig.paused && !document.fullscreenElement) {
         // The same Escape must not both open the dialog and trigger its native cancel action.
         ev.preventDefault();
         ev.stopPropagation();
@@ -141,6 +158,7 @@ const hook = {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         for (const t of rig.tracks) t.media?.pause();
+        rig.videoEl?.pause();
         if (rig.master) smooth(rig.master.gain, 0, rig.audio.currentTime);
       }
     }, { signal });
@@ -177,10 +195,6 @@ const hook = {
         media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, audio format, and CORS settings.`), { signal: rig.abort.signal });
         return { ...stage, media };
       });
-      const video = msg.stages.find((s) => s.video)?.video;
-      if (video && rig.videoEl && !rig.videoEl.getAttribute("src")) {
-        rig.videoEl.src = new URL(video, document.baseURI).href;
-      }
     } else if (msg.kind === "start") {
       rig.started = true;
       rig.paused = false;
@@ -188,11 +202,18 @@ const hook = {
       play(rig);
       lock(rig);
     } else if (msg.kind === "video") {
-      if (msg.visible) rig.videoEl?.play().catch(() => {});
-      else rig.videoEl?.pause();
+      const el = rig.videoEl;
+      if (!el) return;
+      rig.videoVisible = msg.visible;
+      if (msg.src && el.dataset.src !== msg.src) {
+        el.dataset.src = msg.src;
+        el.src = new URL(msg.src, document.baseURI).href;
+        el.load();
+      }
+      if (msg.visible) el.play().catch(() => {});
+      else el.pause();
     } else if (msg.kind === "video-fullscreen") {
-      if (msg.on) rig.videoEl?.requestFullscreen?.().catch(() => {});
-      else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (rig.videoEl?.requestFullscreen) fullscreen(rig, msg.on);
     } else if (msg.kind === "frame") {
       const changed = rig.paused !== msg.paused;
       rig.paused = msg.paused;
@@ -235,6 +256,8 @@ const hook = {
     const rig = rigs.get(el);
     if (!rig) return;
     rig.abort.abort();
+    if (document.fullscreenElement === rig.videoEl) document.exitFullscreen().catch(() => {});
+    if (rig.videoEl) { rig.videoEl.pause(); rig.videoEl.removeAttribute("src"); rig.videoEl.load(); }
     for (const t of rig.tracks) {
       if (t.media) { t.media.pause(); t.media.removeAttribute("src"); t.media.load(); }
     }

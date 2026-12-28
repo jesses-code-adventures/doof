@@ -22,6 +22,9 @@ def byte_range(header, size):
         start, end = max(0, size - length), size - 1
     if start >= size or start > end:
         raise ValueError("unsatisfiable range")
+    # Bound open-ended streams so six audio downloads cannot starve the stage video.
+    if first and not last:
+        end = min(end, start + 1024 * 1024 - 1)
     return start, end
 
 
