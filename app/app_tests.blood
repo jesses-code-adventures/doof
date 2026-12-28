@@ -47,3 +47,35 @@ test "keyboard input works when the browser supplies key without a physical code
     let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "Escape\t\t0\t0\t0", mut cmds)
     assert s.paused
 }
+
+test "each track drives its own lights and reduced motion slows rather than disables them" {
+    let raw = r#"{"title":"Night","artist":"","songs":[{"title":"One"},{"title":"Two"}]}"#
+    let normal = new_state(raw)
+    let reduced = new_state(raw)
+    reduced.reduced = true
+    normal.target_meters[0] = 1.0
+    reduced.target_meters[0] = 1.0
+    step_lights(mut normal, 0.05)
+    step_lights(mut reduced, 0.05)
+    assert normal.meters[0] > 0.7
+    assert reduced.meters[0] > 0.0 && reduced.meters[0] < 0.05
+    assert normal.meters[3] == 0.0 && reduced.meters[3] == 0.0
+    normal.target_meters[0] = 0.0
+    let previous = normal.meters[0]
+    step_lights(mut normal, 0.05)
+    assert normal.meters[0] > 0.0 && normal.meters[0] < previous
+}
+
+test "lighting can opt into reactive response without changing other reduced-motion preferences" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
+    s.reduced = true
+    assert gentle_lights(s)
+    let cmds = web.Cmds.new<Msg>()
+    let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
+    assert !gentle_lights(s) && s.reduced
+    s.target_meters[0] = 1.0
+    step_lights(mut s, 0.05)
+    assert s.meters[0] > 0.7
+    let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
+    assert gentle_lights(s)
+}

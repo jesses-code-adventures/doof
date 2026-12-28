@@ -111,6 +111,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.span { v => v.text("Quality") }
                 v.span { v => v.class("setting-value"); v.text(if s.low_quality { "Low" } else { "Standard" }) }
             }
+            v.button { v =>
+                v.type_attr("button"); v.class("setting-row setting"); v.on_click(.Lighting)
+                v.span { v => v.text("Lighting") }
+                v.span { v => v.class("setting-value"); v.text(if gentle_lights(s) { "Gentle" } else { "Reactive" }) }
+            }
             v.details { v =>
                 v.class("stage-directory")
                 v.summary { v =>

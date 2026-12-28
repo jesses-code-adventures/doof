@@ -59,16 +59,90 @@ pub fn valid_source(file: str) -> bool {
     true
 }
 
-pub fn columns(n: u64) -> u64 {
-    std.f32.max(1.0, std.f32.ceil(std.f32.sqrt(n.to_f32()))).to_u64()
-}
-
-@derive(Copy, std.Json)
+@derive(Copy, Eq, std.Json)
 pub struct Point { pub x: f32, pub z: f32 }
 
-pub fn stage_point(i: u64, count: u64) -> Point {
-    let cols = columns(count)
-    Point { x: (i % cols).to_f32() * SPACING, z: 0.0 - (i / cols).to_f32() * SPACING }
+@derive(Copy, Eq)
+pub struct Stage { pub center: Point, pub yaw: f32, pub scale: f32, pub parent: u64 }
+
+@derive(Copy)
+pub struct Trail { pub a: Point, pub b: Point, pub c: Point }
+
+pub fn layout(count: u64) -> Vec<Stage> {
+    let stages: Vec<Stage> = []
+    if count == 0u64 { return stages }
+    stages.push(Stage { center: Point { x: 0.0, z: 0.0 }, yaw: 0.0, scale: 1.0, parent: 0u64 })
+    for i in 1u64..count {
+        let parent = 0u64
+        let point = Point { x: 0.0, z: 0.0 }
+        let found = for attempt in 0..48u64 {
+            parent = std.num.min((hash(i.to_f32(), attempt.to_f32() + 41.0) * i.to_f32()).to_u64(), i - 1u64)
+            let angle = hash(i.to_f32() + 97.0, attempt.to_f32()) * 2.0 * std.f32.PI
+            point = Point { x: stages[parent].center.x + std.f32.sin(angle) * SPACING,
+                            z: stages[parent].center.z + std.f32.cos(angle) * SPACING }
+            let clear = for stage in stages {
+                if distance(point, stage.center) < SPACING - 0.05 { break false }
+                let origin = stages[parent].center
+                let nearby = distance(stage.center, origin)
+                // Avoid nearly straight branches that would read as rows.
+                if nearby > 1.0 && nearby < SPACING + 0.1 {
+                    let dot = ((point.x - origin.x) * (stage.center.x - origin.x) +
+                               (point.z - origin.z) * (stage.center.z - origin.z)) / (SPACING * nearby)
+                    if dot < -0.9 { break false }
+                }
+            } else { true }
+            if clear { break true }
+        } else { false }
+        if !found {
+            // An outward branch from the easternmost stage always has room.
+            for j in 0..i { if stages[j].center.x > stages[parent].center.x { parent = j } }
+            point = Point { x: stages[parent].center.x + SPACING, z: stages[parent].center.z }
+        }
+        stages.push(Stage { center: point, yaw: (hash(i.to_f32(), 173.0) - 0.5) * 2.0 * std.f32.PI,
+                            scale: 0.9 + hash(i.to_f32(), 289.0) * 0.25, parent })
+    }
+    stages
+}
+
+pub fn front(stage: Stage, d: f32) -> Point {
+    Point { x: stage.center.x - std.f32.sin(stage.yaw) * d, z: stage.center.z + std.f32.cos(stage.yaw) * d }
+}
+
+pub fn local(p: Point, stage: Stage) -> Point {
+    let x = p.x - stage.center.x
+    let z = p.z - stage.center.z
+    Point { x: (std.f32.cos(stage.yaw) * x + std.f32.sin(stage.yaw) * z) / stage.scale,
+            z: (0.0 - std.f32.sin(stage.yaw) * x + std.f32.cos(stage.yaw) * z) / stage.scale }
+}
+
+pub fn trails(stages: [Stage]) -> Vec<Trail> {
+    let out: Vec<Trail> = []
+    for i in 1u64..stages.len() {
+        let a = stages[stages[i].parent].center
+        let c = stages[i].center
+        let bend = (hash(i.to_f32(), 379.0) - 0.5) * 30.0
+        let b = Point { x: (a.x + c.x) * 0.5 + (c.z - a.z) / SPACING * bend,
+                        z: (a.z + c.z) * 0.5 - (c.x - a.x) / SPACING * bend }
+        let ab = distance(a, b)
+        let cb = distance(c, b)
+        out.push(Trail {
+            a: Point { x: a.x + (b.x - a.x) / ab * 12.0, z: a.z + (b.z - a.z) / ab * 12.0 },
+            b,
+            c: Point { x: c.x + (b.x - c.x) / cb * 12.0, z: c.z + (b.z - c.z) / cb * 12.0 },
+        })
+    }
+    out
+}
+
+pub fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
+    let x = b.x - a.x
+    let z = b.z - a.z
+    let t = std.f32.max(0.0, std.f32.min(1.0, ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z)))
+    distance(p, Point { x: a.x + t * x, z: a.z + t * z })
+}
+
+pub fn trail_distance(p: Point, trail: Trail) -> f32 {
+    std.f32.min(segment_distance(p, trail.a, trail.b), segment_distance(p, trail.b, trail.c))
 }
 
 pub fn distance(a: Point, b: Point) -> f32 {
@@ -92,11 +166,11 @@ pub fn bass_cutoff(d: f32) -> f32 {
     25.0 + 475.0 * smooth((d - 20.0) / 24.0)
 }
 
-pub fn nearest(p: Point, n: u64) -> u64 {
+pub fn nearest(p: Point, stages: [Stage]) -> u64 {
     let best = 0u64
     let dist = std.f32.MAX
-    for i in 0..n {
-        let d = distance(p, stage_point(i, n))
+    for i in 0..stages.len() {
+        let d = distance(p, stages[i].center)
         if d < dist { best = i; dist = d }
     }
     best
@@ -108,36 +182,36 @@ pub fn hash(x: f32, z: f32) -> f32 {
 }
 
 pub fn tree_point(cx: f32, cz: f32) -> Point {
-    Point { x: (cx + 0.2 + hash(cx, cz) * 0.6) * 14.0,
-            z: (cz + 0.2 + hash(cz + 19.0, cx) * 0.6) * 14.0 }
+    Point { x: (cx + 0.1 + hash(cx, cz) * 0.8) * 14.0,
+            z: (cz + 0.1 + hash(cz + 19.0, cx) * 0.8) * 14.0 }
 }
 
-pub fn tree_exists(p: Point, n: u64) -> bool {
-    let ix = std.f32.round(p.x / SPACING)
-    let iz = std.f32.round((0.0 - p.z) / SPACING)
-    let cols = columns(n).to_f32()
-    let active = ix >= 0.0 && ix < cols && iz >= 0.0 && iz * cols + ix < n.to_f32()
-    let dx = std.f32.abs(p.x - ix * SPACING)
-    let dz = std.f32.abs(p.z + iz * SPACING)
-    !active || (dx > 11.0 || dz > 12.0) && dx > 3.0 && dz > 3.0
+pub fn tree_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
+    if hash(cx + 71.0, cz) < 0.14 { return false }
+    let p = tree_point(cx, cz)
+    for stage in stages { if distance(p, stage.center) < 13.0 * stage.scale { return false } }
+    for path in paths { if trail_distance(p, path) < 2.7 { return false } }
+    true
 }
 
-pub fn walkable(p: Point, n: u64) -> bool {
-    let cols = columns(n)
-    let rows = if n == 0u64 { 1u64 } else { (n + cols - 1u64) / cols }
-    if p.x < -32.0 || p.x > (cols - 1u64).to_f32() * SPACING + 32.0 ||
-        p.z > 36.0 || p.z < 0.0 - (rows - 1u64).to_f32() * SPACING - 32.0 { return false }
-    let i = nearest(p, n)
-    if n > 0u64 {
-        let c = stage_point(i, n)
-        if std.f32.abs(p.x - c.x) < 6.8 && std.f32.abs(p.z - c.z) < 3.8 { return false }
+pub fn walkable(p: Point, stages: [Stage], paths: [Trail]) -> bool {
+    let lo = Point { x: -32.0, z: -32.0 }
+    let hi = Point { x: 32.0, z: 36.0 }
+    for stage in stages {
+        lo.x = std.f32.min(lo.x, stage.center.x - 32.0); lo.z = std.f32.min(lo.z, stage.center.z - 32.0)
+        hi.x = std.f32.max(hi.x, stage.center.x + 32.0); hi.z = std.f32.max(hi.z, stage.center.z + 32.0)
+    }
+    if p.x < lo.x || p.x > hi.x || p.z < lo.z || p.z > hi.z { return false }
+    if !stages.is_empty() {
+        let q = local(p, stages[nearest(p, stages)])
+        if std.f32.abs(q.x) < 6.8 && std.f32.abs(q.z) < 3.8 { return false }
     }
     let cx = std.f32.floor(p.x / 14.0)
     let cz = std.f32.floor(p.z / 14.0)
     for x in -1i32..=1i32 {
         for z in -1i32..=1i32 {
             let t = tree_point(cx + x.to_f32(), cz + z.to_f32())
-            if tree_exists(t, n) && distance(p, t) < 0.85 { return false }
+            if distance(p, t) < 0.85 && tree_exists(cx + x.to_f32(), cz + z.to_f32(), stages, paths) { return false }
         }
     }
     true

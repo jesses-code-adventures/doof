@@ -48,7 +48,7 @@ function ensureAudio(rig) {
       const source = rig.audio.createMediaElementSource(track.media);
       track.analyser = rig.audio.createAnalyser();
       track.analyser.fftSize = 2048;
-      track.analyser.smoothingTimeConstant = 0.8;
+      track.analyser.smoothingTimeConstant = 0.35;
       track.bins = new Uint8Array(track.analyser.frequencyBinCount);
       track.filters = [rig.audio.createBiquadFilter(), rig.audio.createBiquadFilter()];
       for (const filter of track.filters) {

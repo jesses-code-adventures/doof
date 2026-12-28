@@ -25,7 +25,8 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Hiding the tab also pauses it; resume explicitly.
 - The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting.
-- Reduced-motion preferences disable drifting decorations and reactive lighting.
+- Reduced-motion preferences freeze decorative movement and beam sweeping; lighting still responds gently, with slower, lower-contrast colour changes.
+- The pause menu's **Lighting** setting switches between **Gentle** and **Reactive**. It follows your reduced-motion preference initially; opting into reactive lights leaves the other motion preferences unchanged.
 
 ## Your tracks → your stages
 
@@ -43,7 +44,7 @@ Edit **`public/album.json`**, then rebuild:
 }
 ```
 
-Each entry creates a stage, not a playlist item. There is no fixed song-count limit. The landscape expands into a 72-metre grid as entries are added. Changing the count may reposition stages. An empty songs array gives an empty bush; an empty `file` creates a silent stage.
+Each entry creates a stage, not a playlist item. There is no fixed song-count limit. Clearings branch out irregularly, with varied stage orientations, canopy sizes, and bent lantern trails. Connected stages are 72 metres apart; no other stage is closer. Adding entries preserves existing stage positions. An empty songs array gives an empty bush; an empty `file` creates a silent stage.
 
 **Sources are ordinary URLs**, not an S3-specific API:
 
@@ -68,7 +69,7 @@ The smooth curve is calibrated so that along the path to an adjacent stage, the 
 
 Two cascaded high-pass filters per stage stay at **25 Hz throughout a 20 m clearing**, then rise smoothly to **500 Hz at 44 m**, removing bass much faster than upper frequencies during the handover. HRTF panners track the listener's position and heading; short parameter ramps prevent zipper noise. A master compressor catches overlapping peaks, but is not a substitute for sensible track mastering.
 
-Each stage measures its own **pre-distance-filter** bass, midrange, and treble. Those bands gently modulate its light pools and lantern/fairy-light emission. No microphone access, generated music, beat guessing, or flashing strobe.
+Each stage measures its own **pre-distance-filter** bass, midrange, and treble. Bass drives its illuminated halo and light pools; upper bands change the canopy wash, fairy lights, and coloured beams through the mist. Normal response uses a fast attack and soft release. Reduced-motion response takes about 1.2 seconds and keeps beams stationary. No microphone access, generated music, fake beat clock, or flashing strobe.
 
 ## Code
 

@@ -26,13 +26,19 @@ class Context {
     this.listener = { ...position(), forwardX: param(), forwardY: param(), forwardZ: param(), upX: param(), upY: param(), upZ: param() };
     this.filters = [];
     this.panners = [];
+    this.analysers = [];
   }
   createGain() { return node({ gain: param() }); }
   createDynamicsCompressor() { return node({ threshold: param(), knee: param(), ratio: param() }); }
   createMediaElementSource() { return node(); }
   createBiquadFilter() { const n = node({ frequency: param(), Q: param() }); this.filters.push(n); return n; }
   createPanner() { const n = node(position()); this.panners.push(n); return n; }
-  createAnalyser() { return node({ frequencyBinCount: 1024, getByteFrequencyData(b) { b.fill(180); } }); }
+  createAnalyser() {
+    const value = this.analysers.length ? 80 : 180;
+    const a = node({ frequencyBinCount: 1024, getByteFrequencyData(b) { b.fill(value); } });
+    this.analysers.push(a);
+    return a;
+  }
   resume() { this.running = true; return Promise.resolve(); }
   close() { this.running = false; return Promise.resolve(); }
 }
@@ -85,6 +91,7 @@ const meters = JSON.parse(messages.findLast((m) => m[0] === "meters")[1]);
 assert.equal(meters.length, 9);
 assert.ok(meters[0] > 0);
 assert.ok(meters[3] > 0, "distant stages still react to their own music");
+assert.ok(meters[0] > meters[3], "stages must not share another track's lighting signal");
 assert.deepEqual(meters.slice(6), [0, 0, 0]);
 send({ ...frame, paused: true });
 assert.ok(menu.open);
