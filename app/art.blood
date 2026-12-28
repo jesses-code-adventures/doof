@@ -1,0 +1,299 @@
+namespace bush
+
+pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if s.gpu_lost { return }
+    let g = web.GpuBuf.new()
+    let pixels = if s.low_quality { 260000.0 } else { 650000.0 }
+    let scale = std.f32.min(1.0, std.f32.sqrt(pixels / (s.width * s.height)))
+    g.resize(s.width, s.height, scale)
+    if !s.ready { g.create_frag_program(1u32, shader()); s.ready = true }
+    g.use_program(1u32)
+    g.uniform_2f("u_resolution", s.width, s.height)
+    g.uniform_3f("u_eye", s.pos.x, 1.72, s.pos.z)
+    g.uniform_2f("u_look", s.yaw, s.pitch)
+    g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
+    g.uniform_1f("u_count", s.album.songs.len().to_f32())
+    g.uniform_1f("u_cols", columns(s.album.songs.len()).to_f32())
+    g.uniform_1f("u_reactive", if s.reduced { 0.0 } else { 1.0 })
+    let levels: Vec<f32> = []
+    let cx = std.f32.round(s.pos.x / SPACING)
+    let cz = std.f32.round((0.0 - s.pos.z) / SPACING)
+    for z in -2i32..=2i32 {
+        for x in -2i32..=2i32 {
+            let col = cx + x.to_f32()
+            let row = cz + z.to_f32()
+            let idx = row * columns(s.album.songs.len()).to_f32() + col
+            let valid = col >= 0.0 && col < columns(s.album.songs.len()).to_f32() && row >= 0.0 && idx < s.album.songs.len().to_f32()
+            levels.push(if valid { idx } else { -1.0 })
+            for band in 0..3u64 {
+                let i = std.f32.max(0.0, idx).to_u64() * 3u64 + band
+                levels.push(if valid && i < s.meters.len() { s.meters[i] } else { 0.0 })
+            }
+        }
+    }
+    g.uniform_4fv("u_music[0]", levels)
+    g.draw_fullscreen()
+    cmds.gpu_owned("#world", g.to_vec())
+}
+
+pub fn shader() -> str {
+    r#"#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 fragColor;
+uniform vec2 u_resolution, u_look;
+uniform vec3 u_eye;
+uniform float u_time, u_count, u_cols, u_reactive;
+uniform vec4 u_music[25];
+
+const float PI = 3.14159265;
+const vec3 fogColor = vec3(.035,.075,.088);
+float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float noise(vec2 p) {
+    vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+vec3 palette(float i) { return .58+.35*cos(vec3(.3,2.2,4.4)+i*1.61); }
+float box(vec3 p, vec3 b) {
+    vec3 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);
+}
+float capsule(vec3 p,vec3 a,vec3 b,float r) {
+    vec3 pa=p-a,ba=b-a; return length(pa-ba*clamp(dot(pa,ba)/dot(ba,ba),0.,1.))-r;
+}
+float ellipsoid(vec3 p,vec3 r) {
+    float k0=length(p/r), k1=length(p/(r*r));
+    return k0*(k0-1.)/max(k1,.001);
+}
+vec2 pick(vec2 a, vec2 b) { return a.x<b.x?a:b; }
+vec3 stageCell(vec2 p) {
+    vec2 cell=floor(vec2(p.x,-p.y)/72.+.5);
+    float id=cell.y*u_cols+cell.x;
+    bool valid=cell.x>=0. && cell.x<u_cols && cell.y>=0. && id<u_count;
+    return vec3(cell.x*72.,-cell.y*72.,valid?id:-1.);
+}
+vec3 music(float id) {
+    for(int i=0;i<25;i++) if(abs(u_music[i].x-id)<.1) return u_music[i].yzw*u_reactive;
+    return vec3(0);
+}
+bool hasTree(vec2 t) {
+    vec3 c=stageCell(t);
+    vec2 d=abs(t-c.xy);
+    return c.z<0. || ((d.x>11. || d.y>12.) && d.x>3. && d.y>3.);
+}
+vec2 treePos(vec2 cell) { return (cell+.2+vec2(hash(cell),hash(cell.yx+vec2(19,0)))*.6)*14.; }
+vec3 closestTree(vec2 p) {
+    vec2 cell=floor(p/14.);
+    vec3 best=vec3(10000.,10000.,0.);
+    float nearest=1e9;
+    for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) {
+        vec2 tc=cell+vec2(x,z), t=treePos(tc);
+        float d=dot(p-t,p-t);
+        if(d<nearest && hasTree(t)) { nearest=d; best=vec3(t,hash(tc+7.)); }
+    }
+    return best;
+}
+
+// Material ids: earth, bark, eucalyptus, wood, canvas, speaker, lantern, fairy light.
+vec2 scene(vec3 p) {
+    vec2 hit=vec2(p.y,1.);
+    vec3 tree=closestTree(p.xz);
+    vec2 t=tree.xy;
+    vec3 q=p-vec3(t.x,0,t.y);
+    float seed=tree.z;
+    if(hasTree(t)) {
+        float lean=seed-.5;
+        float trunk=capsule(q,vec3(0),vec3(lean*2.,11.+seed*3.,lean),.24);
+        trunk=min(trunk,capsule(q,vec3(lean,5,0),vec3(-2.8,10,1.8),.13));
+        trunk=min(trunk,capsule(q,vec3(lean,7,0),vec3(3.1,12,-1.4),.11));
+        hit=pick(hit,vec2(trunk,2.));
+        float sway=sin(u_time*.22+seed*6.)*.14;
+        float leaves=ellipsoid(q-vec3(lean*2.+sway,11.9+seed*3.,0),vec3(3.8,2.7,3.0));
+        leaves=min(leaves,ellipsoid(q-vec3(-2.5,10.5,1.7),vec3(2.6,1.5,2.3)));
+        leaves=min(leaves,ellipsoid(q-vec3(2.6,12,-1.2),vec3(2.5,1.7,2.5)));
+        // Broken, drooping clusters rather than a spherical canopy.
+        leaves+=sin(q.x*3.+q.y)*sin(q.z*3.3)*.18;
+        hit=pick(hit,vec2(leaves,3.));
+        if(seed>.48) {
+            vec3 lamp=q-vec3(.9,2.4,0);
+            float paper=max(length(lamp.xz)-.24,abs(lamp.y)-.34);
+            hit=pick(hit,vec2(paper,7.));
+            hit=pick(hit,vec2(capsule(q,vec3(0,3.2,0),vec3(.9,2.8,0),.018),4.));
+        }
+    }
+    vec3 c=stageCell(p.xz);
+    if(c.z>=0.) {
+        vec3 a=p-vec3(c.x,0,c.y);
+        hit=pick(hit,vec2(box(a-vec3(0,.34,0),vec3(6.,.34,3.)),4.));
+        // Hand-cut timber poles, overlapping woven sail roof, and stacked speakers.
+        vec3 pole=a; pole.x=abs(pole.x)-6.2; pole.z=abs(pole.z)-3.2;
+        hit=pick(hit,vec2(capsule(pole,vec3(0),vec3(.2,6.8,0),.115),4.));
+        float roofHeight=6.5-abs(a.x)*.2+.12*sin(a.z*.7);
+        float sail=max(abs(a.y-roofHeight)-.045,max(abs(a.x)-6.6,abs(a.z)-3.7));
+        hit=pick(hit,vec2(sail,5.));
+        vec3 speaker=a-vec3(0,1.15,2.1); speaker.x=abs(a.x)-4.8;
+        hit=pick(hit,vec2(box(speaker,vec3(.7,1.2,.65)),6.));
+        // A hanging circular textile behind the empty booth.
+        float textile=max(abs(length(a.xy-vec2(0,3.4))-1.7)-.075,abs(a.z+2.8)-.06);
+        hit=pick(hit,vec2(textile,5.));
+        hit=pick(hit,vec2(box(a-vec3(0,1.05,-.6),vec3(1.8,.55,.6)),4.));
+        vec3 bulb=a; bulb.x=mod(a.x+.4,.8)-.4;
+        bulb.y-=5.25+.02*a.x*a.x;
+        bulb.z-=3.45;
+        float bulbs=max(length(bulb)-.075,abs(a.x)-6.4);
+        hit=pick(hit,vec2(bulbs,8.));
+        float cable=max(length(vec2(a.y-5.25-.02*a.x*a.x,a.z-3.45))-.012,abs(a.x)-6.4);
+        hit=pick(hit,vec2(cable,4.));
+        // Warm paper lanterns on either side of each clearing.
+        vec3 lantern=a-vec3(0,2.6,8.0); lantern.x=abs(a.x)-8.;
+        hit=pick(hit,vec2(max(length(lantern.xz)-.38,abs(lantern.y)-.5),7.));
+        hit=pick(hit,vec2(capsule(vec3(abs(a.x)-8.,a.y,a.z-8.),vec3(0),vec3(0,3.8,0),.065),4.));
+    }
+    // Low festoon lights line the paths between clearings, never an invisible corridor.
+    vec2 pathCell=floor(vec2(p.x,-p.z)/72.);
+    bool horizontal=pathCell.x>=0. && pathCell.x<u_cols-1. && pathCell.y>=0. &&
+        pathCell.y*u_cols+pathCell.x+1.<u_count;
+    float row=round(-p.z/72.);
+    horizontal=pathCell.x>=0. && pathCell.x<u_cols-1. && row>=0. && row*u_cols+pathCell.x+1.<u_count;
+    if(horizontal) {
+        float x=mod(p.x,12.)-6.;
+        float z=p.z+row*72.-3.8;
+        float y=p.y-(3.5+.022*x*x);
+        float strand=length(vec2(y,z))-.012;
+        hit=pick(hit,vec2(strand,4.));
+        vec3 b=vec3(mod(p.x+1.,2.)-1.,y,z);
+        hit=pick(hit,vec2(length(b)-.07,8.));
+        hit=pick(hit,vec2(capsule(vec3(x-5.8,p.y,z),vec3(0),vec3(0,4.3,0),.055),4.));
+    }
+    float col=round(p.x/72.);
+    float rowV=floor(-p.z/72.);
+    bool vertical=col>=0. && col<u_cols && rowV>=0. && (rowV+1.)*u_cols+col<u_count;
+    if(vertical) {
+        float z=mod(p.z,12.)-6.;
+        float x=p.x-col*72.-3.8;
+        float y=p.y-(3.5+.022*z*z);
+        hit=pick(hit,vec2(length(vec2(y,x))-.012,4.));
+        hit=pick(hit,vec2(length(vec3(mod(p.z+1.,2.)-1.,y,x))-.07,8.));
+        hit=pick(hit,vec2(capsule(vec3(x,p.y,z-5.8),vec3(0),vec3(0,4.3,0),.055),4.));
+    }
+    return hit;
+}
+
+vec3 sky(vec3 rd) {
+    vec3 col=mix(vec3(.008,.017,.035),vec3(.065,.12,.14),exp(-max(rd.y,0.)*5.));
+    vec3 moonDir=normalize(vec3(-.45,.48,-.8));
+    float moon=dot(rd,moonDir);
+    col+=vec3(.57,.71,.76)*smoothstep(.9995,.99975,moon);
+    col+=vec3(.08,.13,.17)*pow(max(moon,0.),45.);
+    vec2 stars=vec2(atan(rd.x,rd.z),asin(clamp(rd.y,-1.,1.)))*320.;
+    vec2 id=floor(stars);
+    float pin=length(fract(stars)-.5);
+    float star=smoothstep(.065,0.,pin)*step(.988,hash(id));
+    col+=vec3(.7,.77,.73)*star*smoothstep(0.,.3,rd.y);
+    float band=exp(-pow((rd.y+.22*rd.x-.32)*5.,2.));
+    col+=vec3(.025,.028,.045)*band*noise(rd.xz*80.);
+    return col;
+}
+
+vec3 lightAt(vec3 p,vec3 n,float mat) {
+    vec3 c=stageCell(p.xz);
+    vec3 a=p-vec3(c.x,0,c.y);
+    vec3 color=vec3(.115,.13,.115);
+    if(mat<1.5) {
+        float earth=noise(p.xz*1.3);
+        color=mix(vec3(.06,.075,.05),vec3(.21,.19,.12),earth);
+        float path=min(abs(a.x),abs(a.z));
+        if(c.z>=0.) color=mix(vec3(.23,.20,.15),color,smoothstep(1.3,3.5,path));
+        color*=.8+.2*noise(p.xz*35.);
+    } else if(mat<2.5) {
+        float bark=sin(p.y*1.4+noise(p.xz*12.)*8.);
+        color=mix(vec3(.15,.18,.16),vec3(.51,.49,.4),bark*.5+.5);
+    } else if(mat<3.5) color=vec3(.07,.15,.12)*( .6+.4*noise(p.xz*3.));
+    else if(mat<4.5) color=vec3(.24,.16,.085)*( .75+.25*sin(p.x*8.+p.y*1.5));
+    else if(mat<5.5) {
+        color=mix(vec3(.5,.34,.22),palette(max(c.z,0.)),.35);
+        color*=.92+.08*noise(a.xz*35.);
+    } else if(mat<6.5) {
+        color=vec3(.035,.041,.042);
+        float cones=length(vec2(mod(abs(a.x)-4.8+.65,1.3)-.65,mod(a.y-.2,1.)-.5));
+        color+=vec3(.02)*smoothstep(.35,.3,cones);
+    }
+    vec3 ambient=vec3(.14,.23,.28)*(.4+.6*max(n.y,0.));
+    float moon=max(dot(n,normalize(vec3(-.45,.7,-.8))),0.);
+    vec3 illumination=ambient+vec3(.22,.31,.34)*moon;
+    if(c.z>=0.) {
+        vec3 m=music(c.z);
+        vec3 tint=mix(vec3(1.,.55,.25),palette(c.z),.5);
+        float dist=length(a-vec3(0,4.,0));
+        float down=max(dot(n,normalize(vec3(0,5,0)-a)),0.);
+        illumination+=tint*(2.5+m.x*1.4+m.y*.6)*down/(1.+dist*dist*.045);
+        vec3 l=a-vec3(sign(a.x)*8.,2.6,8.);
+        illumination+=vec3(1.,.46,.16)*max(dot(n,normalize(-l)),.15)*3./(1.+dot(l,l)*.5);
+        // Broad, soft light through the ground mist, not a strobe.
+        illumination+=tint*.5*exp(-length(a.xz)*.065)*exp(-p.y*.12);
+    }
+    vec3 tree=closestTree(p.xz);
+    vec2 t=tree.xy;
+    vec3 l=p-vec3(t.x+.9,2.4,t.y);
+    if(hasTree(t)&&tree.z>.48)
+        illumination+=vec3(1.,.46,.14)*1.8/(1.+dot(l,l)*.9);
+    if(mat>6.5) {
+        vec3 m=c.z>=0.?music(c.z):vec3(0);
+        vec3 emit=mat>7.5?vec3(1.,.72,.35):vec3(1.,.47,.16);
+        float ribs=mat<7.5?(.86+.14*cos(p.y*45.)):1.;
+        return emit*(1.6+m.y*.3+m.z*.6)*ribs;
+    }
+    return color*illumination;
+}
+
+void main() {
+    vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
+    vec3 rd=normalize(vec3(uv*.68,-1.));
+    float cp=cos(u_look.y),sp=sin(u_look.y);
+    rd.yz=mat2(cp,-sp,sp,cp)*rd.yz;
+    float cy=cos(u_look.x),sy=sin(u_look.x);
+    rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
+    vec3 ro=u_eye;
+    float t=.03, mat=0.;
+    vec3 p=ro;
+    bool found=false;
+    vec3 glow=vec3(0);
+    for(int i=0;i<100;i++) {
+        p=ro+rd*t;
+        vec2 h=scene(p);
+        float eps=.008+t*.0004;
+        if(h.x<eps) { mat=h.y; found=true; break; }
+        vec3 c=stageCell(p.xz);
+        if(c.z>=0.) {
+            vec3 a=p-vec3(c.x,0,c.y);
+            vec3 tint=mix(vec3(1.,.48,.17),palette(c.z),.4);
+            float pool=exp(-length(a.xz)*.12)*exp(-abs(p.y-1.)*.65);
+            glow+=tint*pool*.0018*min(h.x,2.5);
+            vec3 l=a-vec3(sign(a.x)*8.,2.6,8.);
+            glow+=vec3(1.,.44,.12)*.004/(.4+dot(l,l)*dot(l,l)) * min(h.x,2.5);
+        }
+        t+=clamp(h.x*.8,.016,3.0);
+        if(t>125.) break;
+    }
+    vec3 col=sky(rd);
+    if(found) {
+        float e=.025;
+        vec3 n=normalize(vec3(scene(p+vec3(e,0,0)).x-scene(p-vec3(e,0,0)).x,
+            scene(p+vec3(0,e,0)).x-scene(p-vec3(0,e,0)).x,
+            scene(p+vec3(0,0,e)).x-scene(p-vec3(0,0,e)).x));
+        col=lightAt(p,n,mat);
+        float fog=1.-exp(-t*(.015+.012*exp(-max(p.y,0.)*.32)));
+        col=mix(col,fogColor+vec3(.015,.025,.025)*noise(p.xz*.04+u_time*.009),fog);
+    }
+    col+=glow;
+    // Drifting motes in the near field.
+    vec2 motes=v_uv*vec2(75.,45.);
+    vec2 mi=floor(motes);
+    vec2 drift=vec2(sin(u_time*.15+hash(mi)*30.),cos(u_time*.12+hash(mi+2.)*20.))*.2;
+    float mote=smoothstep(.045,0.,length(fract(motes)-.5+drift));
+    col+=vec3(.35,.44,.25)*mote*step(.987,hash(mi))*smoothstep(.75,.25,v_uv.y)*.4;
+    col=1.-exp(-col*1.3);
+    col=pow(max(col,vec3(0)),vec3(.78));
+    col*=1.-.22*dot(v_uv-.5,v_uv-.5);
+    fragColor=vec4(col,1.);
+}"#
+}

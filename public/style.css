@@ -1,0 +1,71 @@
+:root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #ededef; background: #091218; font-synthesis: none; -webkit-font-smoothing: antialiased; }
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; }
+button, input { font: inherit; }
+button { cursor: pointer; color: inherit; }
+button:disabled { cursor: not-allowed; opacity: .4; }
+button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid #b8bacb; outline-offset: 4px; }
+#platform, #world { position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh; }
+#world { display: block; touch-action: none; outline: none; }
+.hud-top { position: fixed; top: 0; width: 100%; padding: max(20px, env(safe-area-inset-top)) 24px 20px; display: flex; justify-content: space-between; align-items: center; gap: 16px; pointer-events: none; }
+.album-name { font-size: 12px; font-weight: 500; color: #d9dadbcc; }
+.top-controls { display: flex; align-items: center; gap: 4px; pointer-events: auto; border: 1px solid #ffffff12; background: #161719c9; backdrop-filter: blur(12px); border-radius: 7px; padding: 3px; }
+.icon-button { display: grid; place-items: center; background: none; border: 0; border-radius: 4px; width: 32px; height: 32px; padding: 7px; color: #bfc0c5; }
+.icon-button svg { width: 18px; height: 18px; }
+.icon-button:hover { background: #ffffff0c; color: #fff; }
+.volume { display: flex; align-items: center; gap: 6px; }
+.volume input { width: 72px; height: 28px; accent-color: #c6c7ce; cursor: pointer; margin: 0 7px 0 0; }
+.volume-value { min-width: 34px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: #929399; }
+.intro { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(320px, calc(100vw - 40px)); padding: 24px; background: #17181be8; border: 1px solid #ffffff12; border-radius: 10px; backdrop-filter: blur(18px); box-shadow: 0 8px 40px #0003; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 17px; font-weight: 500; letter-spacing: -.025em; line-height: 1.4; }
+.artist { color: #929399; font-size: 12px; margin-top: 6px; line-height: 1.5; }
+.primary { width: 100%; display: block; background: #ebebef; color: #202125; border: 1px solid #ffffff1a; border-radius: 5px; padding: 9px 14px; font-size: 12px; font-weight: 500; min-height: 36px; }
+.primary:hover { background: #fff; }
+.intro .primary { margin-top: 24px; }
+.hud-bottom { position: fixed; bottom: max(20px, env(safe-area-inset-bottom)); left: 24px; pointer-events: none; }
+.location-name { font-size: 11px; color: #d9dadbcc; text-shadow: 0 1px 8px #000a; }
+.crosshair { position: fixed; top: 50%; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: #ffffff70; pointer-events: none; transform: translate(-50%, -50%); }
+.joystick, .touch-controls { display: none; }
+.error { position: fixed; left: 50%; bottom: 65px; transform: translateX(-50%); width: max-content; max-width: min(90%, 560px); font-size: 12px; line-height: 1.6; background: #242124ed; color: #e3b8b8; border: 1px solid #ffffff16; border-radius: 6px; padding: 10px 14px; z-index: 5; }
+dialog { width: min(360px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto; border: 1px solid #ffffff16; border-radius: 10px; padding: 20px; background: #17181bf5; color: #ededef; box-shadow: 0 16px 80px #0005; }
+dialog::backdrop { background: #08090b60; backdrop-filter: blur(6px); }
+.menu-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+h2 { font-size: 13px; font-weight: 500; letter-spacing: -.01em; }
+kbd { font: 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #82838a; }
+.menu-heading kbd { border: 1px solid #ffffff12; border-radius: 4px; padding: 2px 5px; }
+.setting-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; font-size: 12px; }
+.setting-row .volume { gap: 4px; }
+.setting-row input { width: 92px; }
+.setting { width: 100%; background: none; border: 0; padding: 0; text-align: left; }
+.setting:hover .setting-value { color: #dedee3; }
+.setting-value { font-size: 11px; color: #929399; font-weight: 400; }
+details { border-top: 1px solid #ffffff0c; }
+summary { cursor: pointer; font-size: 12px; padding: 14px 0; display: flex; align-items: center; justify-content: space-between; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "›"; color: #73747b; margin-left: 12px; font-size: 16px; }
+summary .setting-value { margin-left: auto; }
+details[open] > summary::after { transform: rotate(90deg); }
+.stage-directory button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; padding: 9px 8px; font-size: 12px; color: #bfc0c7; }
+.stage-directory button:hover { background: #ffffff08; color: #fff; }
+.stage-directory[open] { padding-bottom: 10px; }
+.controls p { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #929399; padding: 7px 0; }
+.controls p span, .controls kbd { font-size: 11px; color: #bfc0c7; }
+.controls[open] { padding-bottom: 8px; }
+dialog > .primary { margin-top: 16px; }
+noscript { position: fixed; inset: 40% 20%; text-align: center; font-size: 13px; }
+@media (max-width: 600px) {
+  .hud-top { padding-left: 16px; padding-right: 16px; }
+  .album-name { font-size: 11px; max-width: 48%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-bottom { left: 16px; }
+  .volume input { width: 56px; }
+}
+@media (pointer: coarse) {
+  .crosshair, .desktop-controls { display: none; }
+  .touch-controls { display: block; }
+  .icon-button { width: 38px; height: 38px; }
+  .primary { min-height: 42px; }
+  .joystick { display: grid; place-items: center; position: fixed; bottom: max(72px, env(safe-area-inset-bottom)); left: 24px; width: 96px; height: 96px; border-radius: 50%; border: 1px solid #ffffff26; background: #17181b45; touch-action: none; user-select: none; }
+  .joystick span { width: 28px; height: 28px; border-radius: 50%; background: #ffffff0c; border: 1px solid #ffffff1c; pointer-events: none; }
+  summary, .setting-row, .stage-directory button { min-height: 44px; }
+}

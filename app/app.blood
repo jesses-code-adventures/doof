@@ -1,0 +1,306 @@
+namespace bush
+
+pub struct State {
+    pub album: Album
+    pub pos: Point = Point { x: 0.0, z: 18.0 }
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.05
+    pub width: f32 = 1280.0
+    pub height: f32 = 720.0
+    pub time: f32 = 0.0
+    pub audio_elapsed: f32 = 0.0
+    pub hud_elapsed: f32 = 0.0
+    pub volume: f32 = 0.45
+    pub muted: bool = false
+    pub entered: bool = false
+    pub paused: bool = true
+    pub hidden: bool = false
+    pub reduced: bool = false
+    pub ready: bool = false
+    pub raf_pending: bool = false
+    pub gpu_lost: bool = false
+    pub locked: bool = false
+    pub forward: bool = false
+    pub backward: bool = false
+    pub left: bool = false
+    pub right: bool = false
+    pub turn_left: bool = false
+    pub turn_right: bool = false
+    pub joystick: Point = Point { x: 0.0, z: 0.0 }
+    pub joy_id: u32 = 0u32
+    pub joy_active: bool = false
+    pub drag_id: u32 = 0u32
+    pub dragging: bool = false
+    pub drag_x: f32 = 0.0
+    pub drag_y: f32 = 0.0
+    pub nearby: u64 = 0u64
+    pub metres: u64 = 18u64
+    pub low_quality: bool = false
+    pub error: str = ""
+    pub meters: Vec<f32> = []
+}
+
+@derive(Copy, Eq)
+pub enum Msg { Enter, Pause, Volume, ControlKey, Mute, Quality, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp }
+
+pub fn new_state(raw: str) -> State {
+    let a = parse_album(raw) catch { BadConfig { message } =>
+        return State { album: Album { title: "The bush is quiet", artist: "", songs: [] }, error: message }
+    }
+    State { album: move a }
+}
+
+@derive(std.Json)
+pub struct AudioStage { pub x: f32, pub z: f32, pub file: str, pub title: str }
+@derive(std.Json)
+pub struct Configure { pub kind: str = "configure", pub stages: Vec<AudioStage> }
+@derive(Copy, std.Json)
+pub struct Voice { pub gain: f32, pub cutoff: f32 }
+@derive(std.Json)
+pub struct SoundFrame {
+    pub kind: str = "frame"
+    pub x: f32
+    pub z: f32
+    pub yaw: f32
+    pub volume: f32
+    pub muted: bool
+    pub paused: bool
+    pub voices: Vec<Voice>
+}
+@derive(Copy, std.Json)
+pub struct Look { pub dx: f32, pub dy: f32 }
+
+pub fn init(mut s: State, mut cmds: web.Cmds<Msg>) {
+    cmds.observe_resize(1u32, "#world")
+    cmds.subscribe(2u32, "keydown")
+    cmds.subscribe(3u32, "keyup")
+    cmds.subscribe(4u32, "blur")
+    cmds.subscribe(5u32, "visibility")
+    cmds.match_media(6u32, "(prefers-reduced-motion: reduce)")
+    cmds.storage_get(7u32, "bush-volume")
+    paint(mut s, mut cmds)
+    wake(mut s, mut cmds)
+}
+
+pub fn configure(s: State, mut cmds: web.Cmds<Msg>) {
+    let stages: Vec<AudioStage> = []
+    for i in 0..s.album.songs.len() {
+        let p = stage_point(i, s.album.songs.len())
+        stages.push(AudioStage { x: p.x, z: p.z, file: s.album.songs[i].file.clone(), title: s.album.songs[i].title.clone() })
+    }
+    cmds.port("platform", std.json.encode(Configure { stages: move stages }))
+}
+
+pub fn sound(s: State, mut cmds: web.Cmds<Msg>) {
+    let voices: Vec<Voice> = []
+    for i in 0..s.album.songs.len() {
+        let d = distance(s.pos, stage_point(i, s.album.songs.len()))
+        voices.push(Voice { gain: stage_gain(d), cutoff: bass_cutoff(d) })
+    }
+    cmds.port("platform", std.json.encode(SoundFrame {
+        x: s.pos.x, z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
+        paused: s.paused || s.hidden, voices: move voices,
+    }))
+}
+
+pub fn clear_input(mut s: State) {
+    s.forward = false; s.backward = false; s.left = false; s.right = false
+    s.turn_left = false; s.turn_right = false
+    s.joystick = Point { x: 0.0, z: 0.0 }
+    s.joy_active = false; s.dragging = false
+}
+
+pub fn enter(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if !s.error.is_empty() && s.gpu_lost { return }
+    s.entered = true; s.paused = false
+    clear_input(mut s)
+    cmds.port("platform", r#"{"kind":"start"}"#)
+    sound(s, mut cmds)
+    cmds.focus_sel("#world")
+    wake(mut s, mut cmds)
+}
+
+pub fn pause(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if !s.entered { return }
+    s.paused = true
+    clear_input(mut s)
+    sound(s, mut cmds)
+}
+
+pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -> bool {
+    match msg {
+        .Enter => enter(mut s, mut cmds),
+        .Pause => pause(mut s, mut cmds),
+        .Mute => { s.muted = !s.muted; sound(s, mut cmds) },
+        .ControlKey => {
+            let k = web.KeyEvent.parse(ev.value)
+            if k.code != "Escape" && k.key != "Escape" { cmds.stop_propagation() }
+        },
+        .Volume => {
+            let v = std.num.parse_f64(ev.value) ?? 45.0
+            s.volume = std.f32.max(0.0, std.f32.min(1.0, v.to_f32() / 100.0))
+            s.muted = false
+            cmds.storage_set("bush-volume", "${s.volume}")
+            sound(s, mut cmds)
+        },
+        .Quality => { s.low_quality = !s.low_quality; paint(mut s, mut cmds) },
+        .Visit(i) => {
+            if i < s.album.songs.len() {
+                let p = stage_point(i, s.album.songs.len())
+                s.pos = Point { x: p.x, z: p.z + 12.0 }
+                s.yaw = 0.0; s.pitch = 0.05
+                update_hud(mut s)
+                enter(mut s, mut cmds)
+            }
+        },
+        .Down => {
+            if !s.paused && !s.locked {
+                let p = web.PointerEvent.parse(ev.value)
+                s.dragging = true; s.drag_id = p.pointer_id
+                s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
+                cmds.pointer_capture_sel("#world", p.pointer_id, true)
+            }
+        },
+        .Move => {
+            let p = web.PointerEvent.parse(ev.value)
+            if s.dragging && p.pointer_id == s.drag_id && !s.locked && !s.paused {
+                look(mut s, p.client_x.to_f32() - s.drag_x, p.client_y.to_f32() - s.drag_y)
+                s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
+            }
+        },
+        .Up => {
+            cmds.pointer_capture_sel("#world", s.drag_id, false)
+            s.dragging = false
+        },
+        .JoyDown | .JoyMove => {
+            let p = web.PointerEvent.parse(ev.value)
+            if !s.paused && (msg is .JoyDown && !s.joy_active || s.joy_active && p.pointer_id == s.joy_id) {
+                s.joy_active = true; s.joy_id = p.pointer_id
+                let x = (p.x.to_f32() / std.f32.max(1.0, p.width.to_f32()) - 0.5) * 2.0
+                let z = (0.5 - p.y.to_f32() / std.f32.max(1.0, p.height.to_f32())) * 2.0
+                let len = std.f32.max(1.0, std.f32.sqrt(x * x + z * z))
+                s.joystick = Point { x: x / len, z: z / len }
+                cmds.pointer_capture_sel("#joystick", p.pointer_id, true)
+            }
+        },
+        .JoyUp => {
+            let p = web.PointerEvent.parse(ev.value)
+            if p.pointer_id == s.joy_id {
+                cmds.pointer_capture_sel("#joystick", s.joy_id, false)
+                s.joy_active = false; s.joystick = Point { x: 0.0, z: 0.0 }
+            }
+        },
+    }
+    true
+}
+
+pub fn look(mut s: State, dx: f32, dy: f32) {
+    s.yaw += dx * 0.003
+    s.yaw = s.yaw - std.f32.floor(s.yaw / (2.0 * std.f32.PI)) * (2.0 * std.f32.PI)
+    s.pitch = std.f32.max(-1.15, std.f32.min(1.15, s.pitch + dy * 0.003))
+}
+
+pub fn update_hud(mut s: State) {
+    s.nearby = nearest(s.pos, s.album.songs.len())
+    if !s.album.songs.is_empty() {
+        s.metres = std.f32.round(distance(s.pos, stage_point(s.nearby, s.album.songs.len()))).to_u64()
+    }
+}
+
+pub fn walk(mut s: State, dt: f32) {
+    let f = (if s.forward { 1.0 } else { 0.0 }) - (if s.backward { 1.0 } else { 0.0 }) + s.joystick.z
+    let r = (if s.right { 1.0 } else { 0.0 }) - (if s.left { 1.0 } else { 0.0 }) + s.joystick.x
+    let len = std.f32.max(1.0, std.f32.sqrt(f * f + r * r))
+    let speed = dt * 4.2 / len
+    let dx = (std.f32.sin(s.yaw) * f + std.f32.cos(s.yaw) * r) * speed
+    let dz = (0.0 - std.f32.cos(s.yaw) * f + std.f32.sin(s.yaw) * r) * speed
+    let px = Point { x: s.pos.x + dx, z: s.pos.z }
+    if walkable(px, s.album.songs.len()) { s.pos.x = px.x }
+    let pz = Point { x: s.pos.x, z: s.pos.z + dz }
+    if walkable(pz, s.album.songs.len()) { s.pos.z = pz.z }
+    s.yaw += ((if s.turn_right { 1.0 } else { 0.0 }) - (if s.turn_left { 1.0 } else { 0.0 })) * dt * 1.3
+}
+
+pub fn wake(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if !s.raf_pending && !s.paused && !s.hidden && !s.gpu_lost {
+        s.raf_pending = true
+        cmds.raf(8u32)
+    }
+}
+
+pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmds<Msg>) -> bool {
+    if kind == web.HOST_RESIZE.to_u32() {
+        let r = web.ResizeEvent.parse(payload)
+        s.width = std.f32.max(1.0, r.width.to_f32()); s.height = std.f32.max(1.0, r.height.to_f32())
+        paint(mut s, mut cmds)
+    } else if kind == web.HOST_RAF.to_u32() {
+        s.raf_pending = false
+        if s.hidden || s.gpu_lost { return false }
+        let f = web.FrameEvent.parse(payload)
+        let dt = std.f32.min(0.05, std.f32.max(0.0, f.dt_ms.to_f32() / 1000.0))
+        if !s.reduced && !s.paused { s.time += dt }
+        if s.entered && !s.paused { walk(mut s, dt) }
+        s.audio_elapsed += dt; s.hud_elapsed += dt
+        if s.audio_elapsed >= 0.08 { s.audio_elapsed = 0.0; if s.entered { sound(s, mut cmds) } }
+        paint(mut s, mut cmds)
+        wake(mut s, mut cmds)
+        if s.hud_elapsed >= 0.4 { s.hud_elapsed = 0.0; update_hud(mut s); return true }
+        return false
+    } else if kind == web.HOST_WINDOW_KEY.to_u32() {
+        let k = web.KeyEvent.parse(payload)
+        let key = if k.code.is_empty() { k.key.clone() } else { k.code.clone() }
+        let down = req == 2u32
+        if key == "Escape" && down && !k.repeat && s.entered {
+            if !s.paused { pause(mut s, mut cmds) }
+            return true
+        }
+        if s.paused { return false }
+        match key {
+            "KeyW" | "w" | "W" | "ArrowUp" => s.forward = down,
+            "KeyS" | "s" | "S" | "ArrowDown" => s.backward = down,
+            "KeyA" | "a" | "A" | "ArrowLeft" => s.left = down,
+            "KeyD" | "d" | "D" | "ArrowRight" => s.right = down,
+            "KeyQ" | "q" | "Q" => s.turn_left = down,
+            "KeyE" | "e" | "E" => s.turn_right = down,
+            _ => {},
+        }
+    } else if kind == web.HOST_WINDOW_BLUR.to_u32() {
+        pause(mut s, mut cmds); return true
+    } else if kind == web.HOST_VISIBILITY_CHANGE.to_u32() {
+        s.hidden = payload == "0"
+        if s.hidden { pause(mut s, mut cmds) } else { wake(mut s, mut cmds) }
+        return true
+    } else if kind == web.HOST_MEDIA.to_u32() {
+        s.reduced = payload == "1"
+    } else if kind == web.HOST_STORAGE.to_u32() {
+        let v = std.num.parse_f64(payload) ?? 0.45
+        if std.f64.is_finite(v) && v >= 0.0 && v <= 1.0 { s.volume = v.to_f32() }
+        sound(s, mut cmds); return true
+    } else if kind == web.HOST_GPU_CONTEXT_LOST.to_u32() {
+        s.gpu_lost = payload != "0"; s.ready = false
+        if s.gpu_lost { pause(mut s, mut cmds) } else { paint(mut s, mut cmds); wake(mut s, mut cmds) }
+        return true
+    } else if kind == web.HOST_PORT.to_u32() {
+        let p = web.PortEvent.parse(payload)
+        if p.event == "ready" { configure(s, mut cmds) }
+        else if p.event == "resume" { enter(mut s, mut cmds); return true }
+        else if p.event == "pause" { pause(mut s, mut cmds); return true }
+        else if p.event == "look" && !s.paused {
+            let delta = std.json.decode<Look>(p.data) catch { std.json.Bad { .. } => return false }
+            look(mut s, delta.dx, delta.dy)
+        } else if p.event == "lock" {
+            let was_locked = s.locked
+            s.locked = p.data == "1"
+            if was_locked && !s.locked { pause(mut s, mut cmds); return true }
+        } else if p.event == "error" {
+            s.error = p.data.clone(); return true
+        } else if p.event == "meters" {
+            let m = std.json.decode<Vec<f32>>(p.data) catch { std.json.Bad { .. } => return false }
+            if m.len() == s.album.songs.len() * 3u64 { s.meters = move m }
+        } else if p.event == "gpu-error" {
+            s.gpu_lost = true; s.error = p.data.clone()
+            pause(mut s, mut cmds); return true
+        }
+    }
+    false
+}

@@ -1,0 +1,58 @@
+namespace bush
+
+test "stage crossfade has a silent near field and quarter-gain handover" {
+    assert stage_gain(0.0) == 1.0
+    assert stage_gain(CLOSE) == 1.0
+    assert stage_gain(SPACING - EARSHOT) == 0.25
+    assert stage_gain(EARSHOT) == 0.0
+    assert stage_gain(SPACING - CLOSE) == 0.0
+    let previous = 1.0
+    for i in 0..100u64 {
+        let g = stage_gain(i.to_f32())
+        assert g >= 0.0 && g <= previous
+        previous = g
+    }
+}
+
+test "bass stays near the stage" {
+    assert bass_cutoff(0.0) == 25.0
+    assert bass_cutoff(8.0) == 25.0
+    assert bass_cutoff(20.0) == 25.0
+    assert bass_cutoff(24.0) > 25.0 && bass_cutoff(24.0) < 70.0
+    assert bass_cutoff(SPACING / 2.0) > 350.0
+    assert bass_cutoff(44.0) == 500.0
+    assert bass_cutoff(48.0) == 500.0
+}
+
+test "layout grows without a fixed song limit and keeps adjacent spacing" {
+    assert columns(0u64) == 1u64
+    assert columns(1u64) == 1u64
+    assert columns(1000u64) == 32u64
+    for n in [1u64, 3u64, 4u64, 17u64, 1000u64] {
+        for i in 0..n {
+            let p = stage_point(i, n)
+            assert nearest(p, n) == i
+            assert walkable(Point { x: p.x, z: p.z + 10.0 }, n)
+            assert !walkable(p, n)
+            if i % columns(n) > 0u64 {
+                assert distance(p, stage_point(i - 1u64, n)) == SPACING
+            }
+        }
+    }
+}
+
+test "configuration accepts empty worlds and local or HTTPS user music but rejects unsafe paths" {
+    let a = parse_album(r#"{"title":"Night","artist":"Us","songs":[]}"#)?
+    assert a.songs.is_empty()
+    let b = parse_album(r#"{"title":"Night","artist":"Us","songs":[{"title":"One","file":"music/one.mp3"}]}"#)?
+    assert b.songs.len() == 1u64
+    assert valid_source("https://bucket.s3.amazonaws.com/track.mp3?X-Amz-Signature=example")
+    assert valid_source("audio/always there.mp3")
+    for file in ["../secret", "music/../secret", "javascript:alert(1)", "https://", "https://user@host/file", "music/a?b", "music\\a", "music/%2e%2e/secret"] {
+        let raw = std.json.encode(Album { title: "Night", artist: "Us", songs: [Song { title: "One", file: file.clone() }] })
+        let rejected = try { let _ = parse_album(raw)?; false } catch { BadConfig { .. } => true }
+        assert rejected
+    }
+    let bad = try { let _ = parse_album("not json")?; false } catch { BadConfig { .. } => true }
+    assert bad
+}

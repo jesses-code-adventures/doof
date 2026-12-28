@@ -1,0 +1,27 @@
+Package {
+    name: "site"
+    src: "."
+    entry: "site.main"
+    caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "bush", caps: [], allow_ffi: true }
+        Dep {
+            name: "web"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood-web.git"
+                rev: "0cad9e775519704e4b986a0b8c9a15ffa6078bd4"
+                path: "pkg/web"
+            }
+            caps: []
+        }
+        Dep {
+            name: "web_build"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood-web.git"
+                rev: "0cad9e775519704e4b986a0b8c9a15ffa6078bd4"
+                path: "pkg/web_build"
+            }
+            caps: [.Fs, .Stdio]
+        }
+    ]
+}

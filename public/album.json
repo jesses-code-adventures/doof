@@ -1,0 +1,12 @@
+{
+  "title": "Somewhere, after dark",
+  "artist": "",
+  "songs": [
+    { "title": "Always there", "file": "audio/always there.mp3" },
+    { "title": "Call me", "file": "audio/call me.mp3" },
+    { "title": "Living hell remix", "file": "audio/living hell remix.mp3" },
+    { "title": "Pollen", "file": "audio/pollen.mp3" },
+    { "title": "Seeing", "file": "audio/seeing.mp3" },
+    { "title": "Things change", "file": "audio/things change.mp3" }
+  ]
+}

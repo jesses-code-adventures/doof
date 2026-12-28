@@ -1,0 +1,54 @@
+namespace site
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            build()?
+            0u8
+        } catch {
+            bush.BadConfig { message } => { std.sys.Stdio.eprintln("Build failed: $message"); 1u8 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Build failed: could not read or write a site file."); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("Build failed: malformed UTF-8 in a text file."); 1u8 },
+        }
+    }
+}
+
+pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bush.BadConfig } {
+    let raw = std.sys.Fs.read_text("public/album.json")?
+    let album = bush.parse_album(raw)?
+    let v = web.View.new<web.NoMsg>()
+    v.main_el { v =>
+        v.island_of<web.NoMsg, bush.State, bush.Msg>(
+            web.IslandSpec { name: "bush", src: "/world.wasm", trigger: .Load, state: raw.clone() },
+            bush.new_state, bush.draw,
+        )
+        v.custom("noscript") { v => v.text("This listening world needs JavaScript, WebAssembly, and WebGL2 enabled.") }
+    }
+    let head = web.Head.new("${album.title} — a place to listen")
+    head.description = "An album scattered through the Australian bush. Walk between lantern-lit stages at your own pace."
+    head.theme_color = "#091218"
+    head.color_scheme = "dark"
+    head.stylesheet("/style.css")
+    head.module_script("/runtime/blood-gpu.js")
+    head.module_script("/platform.js")
+    head.favicon_svg("/favicon.svg")
+    let doc = web.Document.from_view(move head, v)
+    let site = web_build.Site.new("dist")
+    site.public_dir = "public"
+    site.runtime_file = "public/runtime/blood-dom.js"
+    site.emit_sitemap = false
+    site.emit_robots = false
+    site.add_page("/", move doc)
+    site.add_raw_file("world.wasm", "target/world.wasm")?
+    for song in album.songs {
+        if !song.file.is_empty() && !bush.is_remote(song.file) {
+            let path = if std.sys.Fs.exists("public/${song.file}")? { "public/${song.file}" }
+                else if song.file.starts_with("audio/") { song.file.clone() }
+                else { "public/${song.file}" }
+            if !std.sys.Fs.exists(path)? { fail bush.BadConfig { message: "Missing audio file: $path" } }
+            if !path.starts_with("public/") { site.add_raw_file(song.file, path)? }
+        }
+    }
+    let report = site.build()?
+    std.sys.Stdio.write_out(report.format_table())?
+}

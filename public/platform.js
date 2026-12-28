@@ -1,0 +1,231 @@
+// Browser-only bridge for blood-web hooks. World, movement, mix curves, and UI live in Blood.
+const rigs = new WeakMap();
+
+export function bandLevels(bytes, sampleRate, fftSize) {
+  const band = (lo, hi) => {
+    const start = Math.max(1, Math.floor(lo * fftSize / sampleRate));
+    const end = Math.min(bytes.length, Math.ceil(hi * fftSize / sampleRate));
+    let energy = 0;
+    for (let i = start; i < end; i++) energy += (bytes[i] / 255) ** 2;
+    return end > start ? Math.sqrt(energy / (end - start)) : 0;
+  };
+  return [band(35, 160), band(160, 2400), band(2400, 12000)];
+}
+
+function smooth(param, value, time) {
+  param.setTargetAtTime(value, time, 0.07);
+}
+
+function setPosition(node, x, y, z, now) {
+  if (node.positionX) {
+    smooth(node.positionX, x, now);
+    smooth(node.positionY, y, now);
+    smooth(node.positionZ, z, now);
+  } else node.setPosition(x, y, z);
+}
+
+function error(rig, text) {
+  if (rig.lastError === text) return;
+  rig.lastError = text;
+  rig.ctx.push("error", text);
+}
+
+function ensureAudio(rig) {
+  if (rig.audio) return true;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) { error(rig, "Web Audio is unavailable in this browser. You can still explore."); return false; }
+  try {
+    rig.audio = new Ctor();
+    rig.master = rig.audio.createGain();
+    rig.master.gain.value = 0;
+    const limiter = rig.audio.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 3;
+    limiter.ratio.value = 12;
+    rig.master.connect(limiter).connect(rig.audio.destination);
+    for (const track of rig.tracks) {
+      if (!track.media) continue;
+      const source = rig.audio.createMediaElementSource(track.media);
+      track.analyser = rig.audio.createAnalyser();
+      track.analyser.fftSize = 2048;
+      track.analyser.smoothingTimeConstant = 0.8;
+      track.bins = new Uint8Array(track.analyser.frequencyBinCount);
+      track.filters = [rig.audio.createBiquadFilter(), rig.audio.createBiquadFilter()];
+      for (const filter of track.filters) {
+        filter.type = "highpass";
+        filter.frequency.value = 25;
+        filter.Q.value = Math.SQRT1_2;
+      }
+      track.gain = rig.audio.createGain();
+      track.gain.gain.value = 0;
+      track.panner = rig.audio.createPanner();
+      track.panner.panningModel = "HRTF";
+      // Blood owns attenuation; applying Web Audio's distance law too would double it.
+      track.panner.rolloffFactor = 0;
+      setPosition(track.panner, track.x, 1.7, track.z, rig.audio.currentTime);
+      source.connect(track.analyser).connect(track.filters[0]).connect(track.filters[1])
+        .connect(track.gain).connect(track.panner).connect(rig.master);
+    }
+    return true;
+  } catch (e) {
+    error(rig, `Could not initialize spatial audio: ${e.message}`);
+    return false;
+  }
+}
+
+function play(rig) {
+  if (!ensureAudio(rig)) return;
+  rig.audio.resume().catch(() => error(rig, "Tap Sound or resume to enable audio."));
+  for (const track of rig.tracks) {
+    if (!track.media) continue;
+    if (track.media.error) track.media.load();
+    const result = track.media.play();
+    result?.catch(() => {
+      if (!rig.paused) error(rig, `Could not play “${track.title}”. Check its file, format, and CORS settings, then pause and resume to retry.`);
+    });
+  }
+}
+
+function lock(rig) {
+  if (!window.matchMedia("(pointer: fine)").matches) return;
+  const canvas = rig.el.querySelector("#world");
+  try { canvas?.requestPointerLock?.()?.catch?.(() => {}); } catch {}
+}
+
+const hook = {
+  mounted(el, ctx) {
+    const rig = { el, ctx, tracks: [], paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
+    rigs.set(el, rig);
+    const signal = rig.abort.signal;
+    const canvas = el.querySelector("#world");
+    document.addEventListener("pointerlockchange", () => {
+      ctx.push("lock", document.pointerLockElement === canvas ? "1" : "0");
+    }, { signal });
+    document.addEventListener("mousemove", (ev) => {
+      if (document.pointerLockElement === canvas && !rig.paused)
+        ctx.push("look", JSON.stringify({ dx: ev.movementX, dy: ev.movementY }));
+    }, { signal });
+    canvas.addEventListener("pointerdown", (ev) => {
+      if (!rig.paused && ev.pointerType === "mouse") lock(rig);
+    }, { signal });
+    // Preserve the native gesture for Safari's autoplay rules, even if WASM's event lane is busy.
+    el.addEventListener("click", (ev) => {
+      if (ev.target.closest("#enter, #resume, .volume") && rig.tracks.length) {
+        if (!rig.paused || ev.target.closest("#enter, #resume")) play(rig);
+      }
+    }, { capture: true, signal });
+    el.addEventListener("cancel", (ev) => {
+      if (ev.target.id === "pause-menu") { ev.preventDefault(); ctx.push("resume"); }
+    }, { capture: true, signal });
+    window.addEventListener("keydown", (ev) => {
+      if ((ev.key === "Escape" || ev.code === "Escape") && rig.started && !rig.paused) {
+        // The same Escape must not both open the dialog and trigger its native cancel action.
+        ev.preventDefault();
+        ev.stopPropagation();
+        ctx.push("pause");
+      }
+    }, { capture: true, signal });
+    window.addEventListener("keydown", (ev) => {
+      if (!rig.paused && !ev.target.closest?.("input, button, summary") &&
+          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(ev.key))
+        ev.preventDefault();
+    }, { signal });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        for (const t of rig.tracks) t.media?.pause();
+        if (rig.master) smooth(rig.master.gain, 0, rig.audio.currentTime);
+      }
+    }, { signal });
+    try {
+      if (!canvas.getContext("webgl2", { antialias: false, depth: false, premultipliedAlpha: true }))
+        ctx.push("gpu-error", "This world needs WebGL2. Enable hardware acceleration or try a recent browser.");
+    } catch {
+      ctx.push("gpu-error", "WebGL2 could not start. Try a browser with hardware acceleration enabled.");
+    }
+    ctx.push("ready");
+  },
+
+  onPort(el, data) {
+    const rig = rigs.get(el);
+    if (!rig) return;
+    const msg = JSON.parse(data);
+    if (msg.kind === "configure") {
+      rig.tracks = msg.stages.map((stage) => {
+        if (!stage.file) return { ...stage, media: null };
+        let url;
+        try {
+          url = new URL(stage.file, document.baseURI);
+          if (url.protocol !== "https:" && !(url.origin === location.origin && url.protocol === "http:"))
+            throw new Error("unsupported protocol");
+        } catch {
+          error(rig, `Invalid audio URL for “${stage.title}”. Use a local file or HTTPS URL.`);
+          return { ...stage, media: null };
+        }
+        const media = new Audio();
+        media.crossOrigin = "anonymous";
+        media.preload = "none";
+        media.loop = true;
+        media.src = url.href;
+        media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, audio format, and CORS settings.`), { signal: rig.abort.signal });
+        return { ...stage, media };
+      });
+    } else if (msg.kind === "start") {
+      rig.started = true;
+      rig.paused = false;
+      el.querySelector("#pause-menu")?.close();
+      play(rig);
+      lock(rig);
+    } else if (msg.kind === "frame") {
+      const changed = rig.paused !== msg.paused;
+      rig.paused = msg.paused;
+      const menu = el.querySelector("#pause-menu");
+      if (rig.paused && rig.started) {
+        if (!menu.open) menu.showModal();
+        if (document.pointerLockElement) document.exitPointerLock();
+      } else if (menu.open) menu.close();
+      if (!rig.audio) return;
+      if (changed && rig.paused) for (const t of rig.tracks) t.media?.pause();
+      else if (changed && rig.started) play(rig);
+      const now = rig.audio.currentTime;
+      smooth(rig.master.gain, msg.muted || msg.paused ? 0 : msg.volume, now);
+      setPosition(rig.audio.listener, msg.x, 1.7, msg.z, now);
+      const listener = rig.audio.listener;
+      const fx = Math.sin(msg.yaw), fz = -Math.cos(msg.yaw);
+      if (listener.forwardX) {
+        smooth(listener.forwardX, fx, now); smooth(listener.forwardY, 0, now); smooth(listener.forwardZ, fz, now);
+        smooth(listener.upX, 0, now); smooth(listener.upY, 1, now); smooth(listener.upZ, 0, now);
+      } else listener.setOrientation(fx, 0, fz, 0, 1, 0);
+      const levels = [];
+      for (let i = 0; i < rig.tracks.length; i++) {
+        const track = rig.tracks[i], voice = msg.voices[i];
+        if (!track.media || !track.gain || !voice) { levels.push(0, 0, 0); continue; }
+        smooth(track.gain.gain, voice.gain, now);
+        for (const f of track.filters) smooth(f.frequency, voice.cutoff, now);
+        if (!rig.paused) {
+          track.analyser.getByteFrequencyData(track.bins);
+          levels.push(...bandLevels(track.bins, rig.audio.sampleRate, track.analyser.fftSize));
+        } else levels.push(0, 0, 0);
+      }
+      rig.ctx.push("meters", JSON.stringify(levels));
+    }
+  },
+
+  destroyed(el) {
+    const rig = rigs.get(el);
+    if (!rig) return;
+    rig.abort.abort();
+    for (const t of rig.tracks) {
+      if (t.media) { t.media.pause(); t.media.removeAttribute("src"); t.media.load(); }
+    }
+    rig.audio?.close().catch(() => {});
+    if (document.pointerLockElement === el.querySelector("#world")) document.exitPointerLock();
+    rigs.delete(el);
+  },
+};
+
+if (typeof window !== "undefined") {
+  window.__bw_hooks = window.__bw_hooks || {};
+  window.__bw_hooks["bush-platform"] = hook;
+}
+
+export default hook;

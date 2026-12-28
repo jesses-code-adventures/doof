@@ -1,0 +1,49 @@
+namespace bush
+
+test "diagonal walking is normalized and stays out of the stage" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One","file":""}]}"#)
+    s.forward = true; s.right = true
+    let before = s.pos
+    walk(mut s, 0.05)
+    assert std.f32.abs(distance(before, s.pos) - 0.21) < 0.00001
+    s.pos = Point { x: 0.0, z: 3.81 }
+    s.right = false
+    walk(mut s, 0.05)
+    assert s.pos.z == 3.81
+}
+
+test "pause clears movement and resuming preserves the listening position" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    enter(mut s, mut cmds)
+    s.forward = true
+    s.joystick = Point { x: 1.0, z: 1.0 }
+    let before = s.pos
+    pause(mut s, mut cmds)
+    assert s.paused && !s.forward && s.joystick.x == 0.0
+    enter(mut s, mut cmds)
+    assert !s.paused && distance(before, s.pos) == 0.0
+}
+
+test "looking is bounded and portrait rendering queues a GPU frame" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    look(mut s, -100000.0, 100000.0)
+    assert s.yaw >= 0.0 && s.yaw < std.f32.PI * 2.0
+    assert s.pitch == 1.15
+    s.width = 390.0; s.height = 844.0
+    let cmds = web.Cmds.new<Msg>()
+    paint(mut s, mut cmds)
+    assert s.ready && !cmds.host.is_empty()
+}
+
+test "keyboard input works when the browser supplies key without a physical code" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "w\t\t0\t0\t0", mut cmds)
+    assert s.forward
+    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 3u32, "w\t\t0\t0\t0", mut cmds)
+    assert !s.forward
+    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "Escape\t\t0\t0\t0", mut cmds)
+    assert s.paused
+}

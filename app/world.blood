@@ -1,0 +1,144 @@
+namespace bush
+
+pub const SPACING: f32 = 72.0
+pub const EARSHOT: f32 = 48.0
+pub const CLOSE: f32 = 8.0
+
+@derive(std.Json)
+pub struct Song {
+    pub title: str
+    pub file: str = ""
+}
+
+@derive(std.Json)
+pub struct Album {
+    pub title: str
+    pub artist: str
+    pub songs: Vec<Song>
+}
+
+pub struct BadConfig { pub message: str }
+
+pub fn parse_album(raw: str) -> Album fails { BadConfig } {
+    let a = std.json.decode<Album>(raw) catch {
+        _ => fail BadConfig { message: "album.json must contain title, artist, and a songs array." }
+    }
+    if a.title.trim().is_empty() || a.title.len() > 200u64 || a.artist.len() > 200u64 {
+        fail BadConfig { message: "Use an album title and artist of at most 200 bytes." }
+    }
+    for song in a.songs {
+        if song.title.trim().is_empty() || song.title.len() > 200u64 {
+            fail BadConfig { message: "Every song needs a title of at most 200 bytes." }
+        }
+        if !valid_source(song.file) {
+            fail BadConfig { message: "Song files must be relative media paths or HTTPS URLs (including signed S3 URLs)." }
+        }
+    }
+    a
+}
+
+pub fn is_remote(file: str) -> bool { file.starts_with("https://") }
+
+pub fn valid_source(file: str) -> bool {
+    if file.is_empty() { return true }
+    if file.len() > 8192u64 || file.contains("\\") || file.contains("\n") || file.contains("\r") { return false }
+    for i in 0..file.len() {
+        if file.byte(i) < 32u8 || file.byte(i) == 127u8 { return false }
+    }
+    if is_remote(file) {
+        let rest = file[8u64..file.len()].clone()
+        let parts = rest.split("/")
+        let host = parts[0]
+        return !host.is_empty() && !host.contains("@") && !host.contains(" ")
+    }
+    if file.starts_with("/") || file.contains(":") || file.contains("?") ||
+        file.contains("#") || file.contains("%") { return false }
+    for part in file.split("/") {
+        if part == ".." || part == "." || part.is_empty() { return false }
+    }
+    true
+}
+
+pub fn columns(n: u64) -> u64 {
+    std.f32.max(1.0, std.f32.ceil(std.f32.sqrt(n.to_f32()))).to_u64()
+}
+
+@derive(Copy, std.Json)
+pub struct Point { pub x: f32, pub z: f32 }
+
+pub fn stage_point(i: u64, count: u64) -> Point {
+    let cols = columns(count)
+    Point { x: (i % cols).to_f32() * SPACING, z: 0.0 - (i / cols).to_f32() * SPACING }
+}
+
+pub fn distance(a: Point, b: Point) -> f32 {
+    std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z))
+}
+
+pub fn smooth(t: f32) -> f32 {
+    let v = std.f32.max(0.0, std.f32.min(1.0, t))
+    v * v * (3.0 - 2.0 * v)
+}
+
+// Adjacent stages: at first earshot (48 m), the previous stage is 24 m away at 0.25 gain.
+pub fn stage_gain(d: f32) -> f32 {
+    if d <= CLOSE { 1.0 }
+    else if d <= SPACING - EARSHOT { 1.0 - 0.75 * smooth((d - CLOSE) / 16.0) }
+    else { 0.25 * (1.0 - smooth((d - 24.0) / 24.0)) }
+}
+
+// Keep bass across the clearing (20 m); two cascaded high-passes remove it through the handover.
+pub fn bass_cutoff(d: f32) -> f32 {
+    25.0 + 475.0 * smooth((d - 20.0) / 24.0)
+}
+
+pub fn nearest(p: Point, n: u64) -> u64 {
+    let best = 0u64
+    let dist = std.f32.MAX
+    for i in 0..n {
+        let d = distance(p, stage_point(i, n))
+        if d < dist { best = i; dist = d }
+    }
+    best
+}
+
+pub fn hash(x: f32, z: f32) -> f32 {
+    let v = std.f32.sin(x * 127.1 + z * 311.7) * 43758.5453
+    v - std.f32.floor(v)
+}
+
+pub fn tree_point(cx: f32, cz: f32) -> Point {
+    Point { x: (cx + 0.2 + hash(cx, cz) * 0.6) * 14.0,
+            z: (cz + 0.2 + hash(cz + 19.0, cx) * 0.6) * 14.0 }
+}
+
+pub fn tree_exists(p: Point, n: u64) -> bool {
+    let ix = std.f32.round(p.x / SPACING)
+    let iz = std.f32.round((0.0 - p.z) / SPACING)
+    let cols = columns(n).to_f32()
+    let active = ix >= 0.0 && ix < cols && iz >= 0.0 && iz * cols + ix < n.to_f32()
+    let dx = std.f32.abs(p.x - ix * SPACING)
+    let dz = std.f32.abs(p.z + iz * SPACING)
+    !active || (dx > 11.0 || dz > 12.0) && dx > 3.0 && dz > 3.0
+}
+
+pub fn walkable(p: Point, n: u64) -> bool {
+    let cols = columns(n)
+    let rows = if n == 0u64 { 1u64 } else { (n + cols - 1u64) / cols }
+    if p.x < -32.0 || p.x > (cols - 1u64).to_f32() * SPACING + 32.0 ||
+        p.z > 36.0 || p.z < 0.0 - (rows - 1u64).to_f32() * SPACING - 32.0 { return false }
+    let i = nearest(p, n)
+    if n > 0u64 {
+        let c = stage_point(i, n)
+        if std.f32.abs(p.x - c.x) < 6.8 && std.f32.abs(p.z - c.z) < 3.8 { return false }
+    }
+    let cx = std.f32.floor(p.x / 14.0)
+    let cz = std.f32.floor(p.z / 14.0)
+    for x in -1i32..=1i32 {
+        for z in -1i32..=1i32 {
+            let t = tree_point(cx + x.to_f32(), cz + z.to_f32())
+            if tree_exists(t, n) && distance(p, t) < 0.85 { return false }
+        }
+    }
+    true
+}
