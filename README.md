@@ -1,6 +1,6 @@
 # Somewhere, after dark
 
-A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: eucalyptus silhouettes, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
+A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: varied eucalyptus canopies, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
 
 ## Run
 
@@ -25,7 +25,7 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Hiding the tab also pauses it; resume explicitly.
 - The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting.
-- Reduced-motion preferences freeze decorative movement and beam sweeping; lighting still responds gently, with slower, lower-contrast colour changes.
+- Reduced-motion preferences freeze tree sway and drifting motes, slow cloud drift, and keep beams stationary; lighting still responds gently, with slower, lower-contrast colour changes.
 - The pause menu's **Lighting** setting switches between **Gentle** and **Reactive**. It follows your reduced-motion preference initially; opting into reactive lights leaves the other motion preferences unchanged.
 
 ## Your tracks → your stages
@@ -92,6 +92,8 @@ python3 -m unittest discover -s tests -p '*_test.py'
 ## Current limits
 
 This is a procedural, stylized first version, not a photorealistic forest. The ray-marched view caps internal resolution for device performance. Test on actual phones before publishing.
+
+Low shrubs are decorative, stay clear of stages and trails, and render within 65 metres to limit mobile GPU cost. Vegetation placement is cached in a texture rather than recalculated at every ray step.
 
 Audio streams rather than fully decoding an entire album into WASM memory, but every configured nonempty track currently has an active looping media element while exploring. Browser decoder/network limits still apply to very large albums; virtualize distant streams if that becomes necessary. Reactive lighting updates at approximately 12 Hz and is smoothed in Web Audio.
 

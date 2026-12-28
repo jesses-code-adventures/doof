@@ -1,0 +1,68 @@
+namespace bush
+
+test "speaker cabinets rest on the deck and both drivers fit fully inside" {
+    let center = DECK_TOP + SPEAKER_HALF_HEIGHT
+    for scale in [0.9f32, 1.0f32, 1.15f32] {
+        let deck = DECK_TOP * scale
+        let bottom = (center - SPEAKER_HALF_HEIGHT) * scale
+        assert std.f32.abs(bottom - deck) < 0.00001
+        for offset in [0.0 - DRIVER_OFFSET, DRIVER_OFFSET] {
+            assert (center + offset - DRIVER_RADIUS) * scale > deck
+            assert (center + offset + DRIVER_RADIUS) * scale < (center + SPEAKER_HALF_HEIGHT) * scale
+        }
+    }
+}
+
+test "clouds drift gently with reduced motion and stop while paused" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false; s.reduced = true
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
+    assert s.time == 0.0
+    assert s.cloud_time > 0.0 && s.cloud_time < 0.02
+    let before = s.cloud_time
+    s.paused = true
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
+    assert s.cloud_time == before
+    s.paused = false; s.reduced = false
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1100,50", mut cmds)
+    assert std.f32.abs(s.cloud_time - before - 0.05) < 0.00001
+    assert s.time == 0.05
+}
+
+test "scattered shrubs leave stages and lantern trails clear" {
+    let stages = layout(6u64)
+    let paths = trails(stages)
+    let planted = 0u64
+    let empty = 0u64
+    for x in -12i32..=12i32 {
+        for z in -12i32..=12i32 {
+            let cx = x.to_f32()
+            let cz = z.to_f32()
+            if shrub_exists(cx, cz, stages, paths) {
+                planted += 1u64
+                let p = shrub_point(cx, cz)
+                assert p.x > cx * 14.0 && p.x < (cx + 1.0) * 14.0
+                assert p.z > cz * 14.0 && p.z < (cz + 1.0) * 14.0
+                for stage in stages { assert distance(p, stage.center) >= 13.0 * stage.scale }
+                for path in paths { assert trail_distance(p, path) >= 2.7 }
+            } else { empty += 1u64 }
+        }
+    }
+    assert planted > 30u64 && empty > 30u64
+}
+
+test "cached vegetation offsets preserve placement to within four centimetres" {
+    for x in -8i32..=8i32 {
+        for z in -8i32..=8i32 {
+            let cx = x.to_f32()
+            let cz = z.to_f32()
+            let tree = Point { x: (cx + 0.1 + hash(cx, cz) * 0.8) * 14.0,
+                               z: (cz + 0.1 + hash(cz + 19.0, cx) * 0.8) * 14.0 }
+            let shrub = Point { x: (cx + 0.1 + hash(cx + 53.0, cz) * 0.8) * 14.0,
+                                z: (cz + 0.1 + hash(cz + 113.0, cx + 29.0) * 0.8) * 14.0 }
+            assert distance(tree, tree_point(cx, cz)) < 0.04
+            assert distance(shrub, shrub_point(cx, cz)) < 0.04
+        }
+    }
+}

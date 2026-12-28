@@ -1,5 +1,10 @@
 namespace bush
 
+pub const DECK_TOP: f32 = 0.68
+pub const SPEAKER_HALF_HEIGHT: f32 = 1.2
+pub const DRIVER_OFFSET: f32 = 0.55
+pub const DRIVER_RADIUS: f32 = 0.38
+
 pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     if s.gpu_lost { return }
     let g = web.GpuBuf.new()
@@ -13,6 +18,8 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_3f("u_eye", s.pos.x, 1.72, s.pos.z)
     g.uniform_2f("u_look", s.yaw, s.pitch)
     g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
+    g.uniform_1f("u_cloudTime", s.cloud_time)
+    g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
     g.uniform_1f("u_reactive", if gentle_lights(s) { 0.55 } else { 1.0 })
     g.uniform_1f("u_motion", if gentle_lights(s) { 0.0 } else { 1.0 })
     let visible: Vec<u64> = []
@@ -47,14 +54,20 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     let tx = std.f32.floor(s.pos.x / 14.0) - 16.0
     let tz = std.f32.floor(s.pos.z / 14.0) - 16.0
     if fresh || tx != s.tree_x || tz != s.tree_z {
-        let mask: Vec<u8> = Vec.with_capacity<u8>(4096u64)
+        let mask: Vec<u8> = Vec.with_capacity<u8>(8192u64)
         for z in 0..32u64 {
-            for x in 0..32u64 {
-                let v = if tree_exists(tx + x.to_f32(), tz + z.to_f32(), s.stages, s.paths) { 255u8 } else { 0u8 }
-                mask.push(v); mask.push(0u8); mask.push(0u8); mask.push(255u8)
+            for x in 0..64u64 {
+                let cx = tx + (x % 32u64).to_f32()
+                let cz = tz + z.to_f32()
+                let shrub = x >= 32u64
+                let exists = if shrub { shrub_exists(cx, cz, s.stages, s.paths) } else { tree_exists(cx, cz, s.stages, s.paths) }
+                mask.push(if shrub { vegetation_byte(cx + 53.0, cz) } else { vegetation_byte(cx, cz) })
+                mask.push(if shrub { vegetation_byte(cz + 113.0, cx + 29.0) } else { vegetation_byte(cz + 19.0, cx) })
+                mask.push(if shrub { vegetation_byte(cx + 37.0, cz + 83.0) } else { vegetation_byte(cx + 7.0, cz + 7.0) })
+                mask.push(if exists { 255u8 } else { 0u8 })
             }
         }
-        g.create_texture_rgba(1u32, 32u32, 32u32, mask, false, false)
+        g.create_texture_rgba(1u32, 64u32, 32u32, mask, false, false)
         s.tree_x = tx; s.tree_z = tz
     }
     g.bind_texture(0u32, 1u32, "u_trees")
@@ -70,7 +83,8 @@ in vec2 v_uv;
 out vec4 fragColor;
 uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
-uniform float u_time, u_reactive, u_motion;
+uniform float u_time, u_cloudTime, u_reactive, u_motion;
+uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount;
 uniform vec4 u_music[25], u_stages[25], u_paths[50];
 uniform sampler2D u_trees;
@@ -129,21 +143,45 @@ vec4 trailAt(vec2 p) {
     return nearest;
 }
 float pathDistance(vec4 path) { return length(vec2(max(max(-path.x,path.x-path.z),0.),path.y)); }
-bool hasTreeCell(vec2 cell) {
+// Cached offsets and seeds avoid procedural hashes at every ray-march step.
+vec4 vegetationData(vec2 cell,bool shrub) {
     ivec2 uv=ivec2(cell-u_treeOrigin);
-    return all(greaterThanEqual(uv,ivec2(0))) && all(lessThan(uv,ivec2(32))) && texelFetch(u_trees,uv,0).r>.5;
+    if(any(lessThan(uv,ivec2(0))) || any(greaterThanEqual(uv,ivec2(32)))) return vec4(0);
+    if(shrub) uv.x+=32;
+    return texelFetch(u_trees,uv,0);
 }
-vec2 treePos(vec2 cell) { return (cell+.1+vec2(hash(cell),hash(cell.yx+vec2(19,0)))*.8)*14.; }
 vec3 closestTree(vec2 p) {
     vec2 cell=floor(p/14.);
     vec3 best=vec3(0.,0.,-1.);
     float nearest=1e9;
     for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) {
-        vec2 tc=cell+vec2(x,z), t=treePos(tc);
+        vec2 tc=cell+vec2(x,z);
+        vec4 data=vegetationData(tc,false);
+        if(data.a<.5) continue;
+        vec2 t=(tc+.1+data.rg*.8)*14.;
         float d=dot(p-t,p-t);
-        if(d<nearest && hasTreeCell(tc)) { nearest=d; best=vec3(t,hash(tc+7.)); }
+        if(d<nearest) { nearest=d; best=vec3(t,data.b); }
     }
     return best;
+}
+
+vec3 closestShrub(vec2 p) {
+    vec2 cell=floor(p/14.);
+    vec3 best=vec3(0,0,-1);
+    float nearest=1e9;
+    for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) {
+        vec2 sc=cell+vec2(x,z);
+        vec4 data=vegetationData(sc,true);
+        if(data.a<.5) continue;
+        vec2 center=(sc+.1+data.rg*.8)*14.;
+        float d=dot(p-center,p-center);
+        if(d<nearest) { nearest=d; best=vec3(center,data.b); }
+    }
+    return best;
+}
+
+vec3 speakerLocal(vec3 a) {
+    return vec3(abs(a.x)-4.8,a.y-u_speaker.x-u_speaker.y,a.z-2.1);
 }
 
 vec3 lampPosition(vec3 a,float id) {
@@ -152,14 +190,13 @@ vec3 lampPosition(vec3 a,float id) {
     return vec3(side*(7.3+hash(seed)*1.5),2.4+hash(seed+7.)*.9,6.7+hash(seed+11.)*3.);
 }
 vec2 stageShape(vec3 a,float id) {
-    vec2 hit=vec2(box(a-vec3(0,.34,0),vec3(6.,.34,3.)),4.);
+    vec2 hit=vec2(box(a-vec3(0,u_speaker.x*.5,0),vec3(6.,u_speaker.x*.5,3.)),4.);
     vec3 pole=a; pole.x=abs(pole.x)-6.2; pole.z=abs(pole.z)-3.2;
     hit=pick(hit,vec2(capsule(pole,vec3(0),vec3(.2+.15*sin(id),6.8,.08*cos(id)),.115),4.));
     float roofHeight=6.5-abs(a.x)*.2+.15*sin(a.z*.7+id)+.025*a.x*a.z;
     float sail=max(abs(a.y-roofHeight)-.045,max(abs(a.x)-6.6,abs(a.z)-3.7));
     hit=pick(hit,vec2(sail,5.));
-    vec3 speaker=a-vec3(0,1.15,2.1); speaker.x=abs(a.x)-4.8;
-    hit=pick(hit,vec2(box(speaker,vec3(.7,1.2,.65)),6.));
+    hit=pick(hit,vec2(box(speakerLocal(a),vec3(.7,u_speaker.y,.65)),6.));
     float halo=max(abs(length(a.xy-vec2(0,3.4))-1.7)-.09,abs(a.z+2.8)-.08);
     hit=pick(hit,vec2(halo,9.));
     hit=pick(hit,vec2(box(a-vec3(0,1.05,-.6),vec3(1.8,.55,.6)),4.));
@@ -185,23 +222,41 @@ vec2 scene(vec3 p) {
     vec3 q=p-vec3(t.x,0,t.y);
     float seed=tree.z;
     if(seed>=0.) {
+        float height=(6.+seed*15.)/(11.+seed*3.);
+        float width=.75+fract(seed*13.7)*.5;
+        float treeScale=min(height,width);
+        vec3 tq=q/vec3(width,height,width);
         float lean=seed-.5;
-        float trunk=capsule(q,vec3(0),vec3(lean*2.,11.+seed*3.,lean),.24);
-        trunk=min(trunk,capsule(q,vec3(lean,5,0),vec3(-2.8,10,1.8),.13));
-        trunk=min(trunk,capsule(q,vec3(lean,7,0),vec3(3.1,12,-1.4),.11));
-        hit=pick(hit,vec2(trunk,2.));
+        float trunk=capsule(tq,vec3(0),vec3(lean*2.,11.+seed*3.,lean),.24);
+        trunk=min(trunk,capsule(tq,vec3(lean,5,0),vec3(-2.8,10,1.8),.13));
+        trunk=min(trunk,capsule(tq,vec3(lean,7,0),vec3(3.1,12,-1.4),.11));
+        hit=pick(hit,vec2(trunk*treeScale,2.));
         float sway=sin(u_time*.22+seed*6.)*.14;
-        float leaves=ellipsoid(q-vec3(lean*2.+sway,11.9+seed*3.,0),vec3(3.8,2.7,3.0));
-        leaves=min(leaves,ellipsoid(q-vec3(-2.5,10.5,1.7),vec3(2.6,1.5,2.3)));
-        leaves=min(leaves,ellipsoid(q-vec3(2.6,12,-1.2),vec3(2.5,1.7,2.5)));
+        float leaves=ellipsoid(tq-vec3(lean*2.+sway,11.9+seed*3.,0),vec3(3.8,2.7,3.0));
+        leaves=min(leaves,ellipsoid(tq-vec3(-2.5,10.5,1.7),vec3(2.6,1.5,2.3)));
+        leaves=min(leaves,ellipsoid(tq-vec3(2.6,12,-1.2),vec3(2.5,1.7,2.5)));
         // Broken, drooping clusters rather than a spherical canopy.
-        leaves+=sin(q.x*3.+q.y)*sin(q.z*3.3)*.18;
-        hit=pick(hit,vec2(leaves,3.));
+        leaves+=sin(tq.x*3.+tq.y)*sin(tq.z*3.3)*.18;
+        hit=pick(hit,vec2(leaves*treeScale,3.));
         if(seed>.48) {
             vec3 lamp=q-vec3(.9,2.4,0);
             float paper=max(length(lamp.xz)-.24,abs(lamp.y)-.34);
             hit=pick(hit,vec2(paper,7.));
             hit=pick(hit,vec2(capsule(q,vec3(0,3.2,0),vec3(.9,2.8,0),.018),4.));
+        }
+    }
+    // shortcut: undergrowth renders within 65 m for mobile cost; extend after device profiling.
+    if(p.y<1.7 && distance(p.xz,u_eye.xz)<65.) {
+        vec3 shrub=closestShrub(p.xz);
+        if(shrub.z>=0.) {
+            vec3 b=p-vec3(shrub.x,0,shrub.y);
+            float h=.35+shrub.z*.75;
+            float r=.5+fract(shrub.z*19.23)*.8;
+            float leaves=ellipsoid(b-vec3(0,h*.55,0),vec3(r,h*.65,r*.8));
+            leaves=min(leaves,ellipsoid(b-vec3(r*.6,h*.45,r*.2),vec3(r*.65,h*.5,r*.6)));
+            leaves=min(leaves,ellipsoid(b-vec3(-r*.5,h*.4,-r*.3),vec3(r*.6,h*.45,r*.65)));
+            leaves+=sin(b.x*14.+b.z*9.)*sin(b.y*16.+b.z*7.)*.045;
+            hit=pick(hit,vec2(leaves,3.));
         }
     }
     vec3 c=stageCell(p.xz);
@@ -235,7 +290,14 @@ vec3 sky(vec3 rd) {
     float star=smoothstep(.065,0.,pin)*step(.988,hash(id));
     col+=vec3(.7,.77,.73)*star*smoothstep(0.,.3,rd.y);
     float band=exp(-pow((rd.y+.22*rd.x-.32)*5.,2.));
-    col+=vec3(.025,.028,.045)*band*noise(rd.xz*80.);
+    col+=vec3(.025,.028,.045)*band*noise(rd.xz*30.);
+    if(rd.y>.03) {
+        vec2 cloudUV=rd.xz/max(rd.y,.09)*1.1+vec2(u_cloudTime*.015,u_cloudTime*.004);
+        float cloud=noise(cloudUV*.65)*.57+noise(cloudUV*1.4+u_cloudTime*vec2(.003,-.002))*.28+noise(cloudUV*3.2)*.15;
+        float cover=smoothstep(.42,.76,cloud)*smoothstep(.03,.25,rd.y);
+        vec3 cloudColor=vec3(.065,.085,.11)+vec3(.045,.055,.065)*pow(max(moon,0.),8.);
+        col=mix(col,cloudColor,cover*.78);
+    }
     return col;
 }
 
@@ -254,15 +316,24 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
     } else if(mat<2.5) {
         float bark=sin(p.y*1.4+noise(p.xz*12.)*8.);
         color=mix(vec3(.15,.18,.16),vec3(.51,.49,.4),bark*.5+.5);
-    } else if(mat<3.5) color=vec3(.07,.15,.12)*( .6+.4*noise(p.xz*3.));
+    } else if(mat<3.5) {
+        color=p.y<1.7?mix(vec3(.09,.15,.065),vec3(.19,.27,.19),hash(floor(p.xz*.4))):vec3(.07,.15,.12);
+        color*=.65+.35*noise(p.xz*(p.y<1.7?14.:3.));
+    }
     else if(mat<4.5) color=vec3(.24,.16,.085)*( .75+.25*sin(p.x*8.+p.y*1.5));
     else if(mat<5.5) {
         color=mix(vec3(.5,.34,.22),palette(id),.35);
         color*=.92+.08*noise(a.xz*35.);
     } else if(mat<6.5) {
         color=vec3(.035,.041,.042);
-        float cones=length(vec2(mod(abs(a.x)-4.8+.65,1.3)-.65,mod(a.y-.2,1.)-.5));
-        color+=vec3(.02)*smoothstep(.35,.3,cones);
+        vec3 speaker=speakerLocal(a);
+        if(speaker.z>.6) {
+            float r=length(vec2(speaker.x,abs(speaker.y)-u_speaker.z));
+            float cone=1.-smoothstep(u_speaker.w*.9,u_speaker.w,r);
+            float rim=smoothstep(u_speaker.w*.84,u_speaker.w*.93,r)*(1.-smoothstep(u_speaker.w,u_speaker.w+.025,r));
+            color=mix(color,vec3(.012,.014,.017)+vec3(.018)*smoothstep(.1,u_speaker.w,r),cone);
+            color+=vec3(.035)*rim;
+        }
     }
     vec3 ambient=vec3(.14,.23,.28)*(.4+.6*max(n.y,0.));
     float moon=max(dot(n,normalize(vec3(-.45,.7,-.8))),0.);

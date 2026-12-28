@@ -181,17 +181,32 @@ pub fn hash(x: f32, z: f32) -> f32 {
     v - std.f32.floor(v)
 }
 
-pub fn tree_point(cx: f32, cz: f32) -> Point {
-    Point { x: (cx + 0.1 + hash(cx, cz) * 0.8) * 14.0,
-            z: (cz + 0.1 + hash(cz + 19.0, cx) * 0.8) * 14.0 }
+pub fn vegetation_byte(x: f32, z: f32) -> u8 {
+    std.f32.round(hash(x, z) * 255.0).to_u8()
 }
 
-pub fn tree_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
-    if hash(cx + 71.0, cz) < 0.14 { return false }
-    let p = tree_point(cx, cz)
+pub fn tree_point(cx: f32, cz: f32) -> Point {
+    Point { x: (cx + 0.1 + vegetation_byte(cx, cz).to_f32() / 255.0 * 0.8) * 14.0,
+            z: (cz + 0.1 + vegetation_byte(cz + 19.0, cx).to_f32() / 255.0 * 0.8) * 14.0 }
+}
+
+pub fn vegetation_clear(p: Point, stages: [Stage], paths: [Trail]) -> bool {
     for stage in stages { if distance(p, stage.center) < 13.0 * stage.scale { return false } }
     for path in paths { if trail_distance(p, path) < 2.7 { return false } }
     true
+}
+
+pub fn tree_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
+    hash(cx + 71.0, cz) >= 0.14 && vegetation_clear(tree_point(cx, cz), stages, paths)
+}
+
+pub fn shrub_point(cx: f32, cz: f32) -> Point {
+    Point { x: (cx + 0.1 + vegetation_byte(cx + 53.0, cz).to_f32() / 255.0 * 0.8) * 14.0,
+            z: (cz + 0.1 + vegetation_byte(cz + 113.0, cx + 29.0).to_f32() / 255.0 * 0.8) * 14.0 }
+}
+
+pub fn shrub_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
+    hash(cx + 137.0, cz + 59.0) > 0.38 && vegetation_clear(shrub_point(cx, cz), stages, paths)
 }
 
 pub fn walkable(p: Point, stages: [Stage], paths: [Trail]) -> bool {
