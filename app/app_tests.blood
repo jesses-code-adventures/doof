@@ -77,6 +77,22 @@ test "gentle lighting is opt-in and much slower than the reactive default" {
     assert !gentle_lights(s)
 }
 
+test "a video screen is found near its stage and projects to the viewport" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One","video":"audio/v.mp4"},{"title":"Two"}]}"#)
+    s.width = 1280.0; s.height = 720.0
+    s.pos = Point { x: 0.0, z: 8.0 }
+    s.yaw = 0.0; s.pitch = 0.0
+    assert find_screen_stage(s) == .Some(0u64)
+    let center = screen_center(s.stages[0])
+    assert center.x == 0.0 && center.z == -2.8
+    let proj = project(s, center, SCREEN_Y)
+    let .Some((fx, fy, _)) = proj else { return }
+    assert std.f32.abs(fx - 0.5) < 0.01
+    assert fy > 0.5
+    s.pos = Point { x: 500.0, z: 0.0 }
+    assert find_screen_stage(s) == .None
+}
+
 test "dev HUD reports smoothed frame rate and nearest-stage distance" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
     s.dev = true

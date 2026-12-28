@@ -42,6 +42,8 @@ pub struct State {
     pub low_quality: bool = false
     pub dev: bool = false
     pub fps: f32 = 0.0
+    pub screen_stage: Option<u64> = .None
+    pub fullscreen: bool = false
     pub error: str = ""
     pub meters: Vec<f32> = []
     pub target_meters: Vec<f32> = []
@@ -63,9 +65,13 @@ pub fn new_state(raw: str) -> State {
 }
 
 @derive(std.Json)
-pub struct AudioStage { pub x: f32, pub z: f32, pub file: str, pub title: str }
+pub struct AudioStage { pub x: f32, pub z: f32, pub file: str, pub title: str, pub video: str = "" }
 @derive(std.Json)
 pub struct Configure { pub kind: str = "configure", pub stages: Vec<AudioStage> }
+@derive(std.Json)
+pub struct VideoCmd { pub kind: str = "video", pub visible: bool }
+@derive(std.Json)
+pub struct FullscreenCmd { pub kind: str = "video-fullscreen", pub on: bool }
 @derive(Copy, std.Json)
 pub struct Voice { pub gain: f32, pub cutoff: f32 }
 @derive(std.Json)
@@ -98,7 +104,7 @@ pub fn configure(s: State, mut cmds: web.Cmds<Msg>) {
     let stages: Vec<AudioStage> = []
     for i in 0..s.album.songs.len() {
         let p = s.stages[i].center
-        stages.push(AudioStage { x: p.x, z: p.z, file: s.album.songs[i].file.clone(), title: s.album.songs[i].title.clone() })
+        stages.push(AudioStage { x: p.x, z: p.z, file: s.album.songs[i].file.clone(), title: s.album.songs[i].title.clone(), video: s.album.songs[i].video.clone() })
     }
     cmds.port("platform", std.json.encode(Configure { stages: move stages }))
 }
@@ -240,6 +246,73 @@ pub fn wake(mut s: State, mut cmds: web.Cmds<Msg>) {
     }
 }
 
+// Projects a world point onto the viewport; returns (x frac, y frac, forward distance) or None if behind.
+pub fn project(s: State, p: Point, y: f32) -> Option<(f32, f32, f32)> {
+    let dx = p.x - s.pos.x
+    let dy = y - 1.72
+    let dz = p.z - s.pos.z
+    let cy = std.f32.cos(s.yaw)
+    let sy = std.f32.sin(s.yaw)
+    let cp = std.f32.cos(s.pitch)
+    let sp = std.f32.sin(s.pitch)
+    let x1 = cy * dx - sy * dz
+    let z1 = sy * dx + cy * dz
+    let y2 = cp * dy + sp * z1
+    let z2 = 0.0 - sp * dy + cp * z1
+    if z2 >= -0.05 { return .None }
+    let dist = 0.0 - z2
+    let aspect = s.width / std.f32.max(1.0, s.height)
+    let ux = x1 / dist / 0.68
+    let uy = y2 / dist / 0.68
+    .Some(((ux / aspect + 1.0) / 2.0, (uy + 1.0) / 2.0, dist))
+}
+
+pub fn find_screen_stage(s: State) -> Option<u64> {
+    let best = -1i64
+    let dist = std.f32.MAX
+    for i in 0..s.stages.len() {
+        if s.album.songs[i].video.is_empty() { continue }
+        let d = distance(s.pos, s.stages[i].center)
+        if d < SCREEN_REACH && d < dist { best = i.to_i64(); dist = d }
+    }
+    if best < 0i64 { .None } else { .Some(best.to_u64()) }
+}
+
+pub fn set_fullscreen(mut s: State, on: bool, mut cmds: web.Cmds<Msg>) {
+    s.fullscreen = on
+    cmds.port("platform", std.json.encode(FullscreenCmd { on }))
+}
+
+// Positions the video screen each frame (billboard projected to the stage), or hides it when far.
+pub fn update_screen(mut s: State, mut cmds: web.Cmds<Msg>) {
+    let found: Option<u64> = if s.entered && !s.paused { find_screen_stage(s) } else { .None }
+    if found != s.screen_stage {
+        s.screen_stage = found
+        cmds.port("platform", std.json.encode(VideoCmd { visible: found is .Some(_) }))
+        if found is .None && s.fullscreen { set_fullscreen(mut s, false, mut cmds) }
+    }
+    if s.fullscreen { return }
+    match found {
+        .Some(i) => {
+            let stage = s.stages[i]
+            let center = screen_center(stage)
+            match project(s, center, SCREEN_Y * stage.scale) {
+                .Some((fx, fy, dist)) => {
+                    let h = SCREEN_HEIGHT * s.height / (1.36 * std.f32.max(1.0, dist))
+                    let w = h * SCREEN_ASPECT
+                    cmds.set_style_sel("#video-screen", "left", "${fx * s.width - w * 0.5}px")
+                    cmds.set_style_sel("#video-screen", "top", "${(1.0 - fy) * s.height - h * 0.5}px")
+                    cmds.set_style_sel("#video-screen", "width", "${w}px")
+                    cmds.set_style_sel("#video-screen", "height", "${h}px")
+                    cmds.set_style_sel("#video-screen", "opacity", "1")
+                }
+                .None => { cmds.set_style_sel("#video-screen", "opacity", "0") }
+            }
+        }
+        .None => { cmds.set_style_sel("#video-screen", "opacity", "0") }
+    }
+}
+
 pub fn gentle_lights(s: State) -> bool { s.soft_lights ?? false }
 
 pub fn step_lights(mut s: State, dt: f32) {
@@ -268,10 +341,11 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             if !s.reduced { s.time += dt }
             s.cloud_time += dt * (if s.reduced { 0.2 } else { 1.0 })
         }
-        if s.entered && !s.paused { walk(mut s, dt); step_lights(mut s, dt) }
+        if s.entered && !s.paused && !s.fullscreen { walk(mut s, dt); step_lights(mut s, dt) }
         s.audio_elapsed += dt; s.hud_elapsed += dt
         if s.audio_elapsed >= 0.08 { s.audio_elapsed = 0.0; if s.entered { sound(s, mut cmds) } }
         paint(mut s, mut cmds)
+        update_screen(mut s, mut cmds)
         wake(mut s, mut cmds)
         if s.hud_elapsed >= 0.4 { s.hud_elapsed = 0.0; update_hud(mut s); return true }
         return false
@@ -280,7 +354,8 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         let key = if k.code.is_empty() { k.key.clone() } else { k.code.clone() }
         let down = req == 2u32
         if key == "Escape" && down && !k.repeat && s.entered {
-            if !s.paused { pause(mut s, mut cmds) }
+            if s.fullscreen { set_fullscreen(mut s, false, mut cmds) }
+            else if !s.paused { pause(mut s, mut cmds) }
             return true
         }
         if s.paused { return false }
@@ -291,6 +366,11 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             "KeyD" | "d" | "D" | "ArrowRight" => s.right = down,
             "KeyQ" | "q" | "Q" => s.turn_left = down,
             "KeyE" | "e" | "E" => s.turn_right = down,
+            "KeyF" | "f" | "F" => {
+                if down && !k.repeat && s.screen_stage is .Some(_) {
+                    set_fullscreen(mut s, !s.fullscreen, mut cmds)
+                }
+            },
             _ => {},
         }
     } else if kind == web.HOST_WINDOW_BLUR.to_u32() {
@@ -322,6 +402,8 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             let was_locked = s.locked
             s.locked = p.data == "1"
             if was_locked && !s.locked { pause(mut s, mut cmds); return true }
+        } else if p.event == "fullscreen" {
+            s.fullscreen = p.data == "1"; return false
         } else if p.event == "error" {
             s.error = p.data.clone(); return true
         } else if p.event == "meters" {

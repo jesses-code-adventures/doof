@@ -42,6 +42,12 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             v.on_pointer_down(.Down); v.on_pointer_move(.Move)
             v.on_pointer_up(.Up); v.on_pointer_cancel(.Up); v.on_lost_pointer_capture(.Up)
         }
+        v.video { v =>
+            v.id("video-screen"); v.class("video-screen")
+            v.attr("autoplay", ""); v.attr("muted", ""); v.attr("loop", "")
+            v.attr("playsinline", ""); v.attr("preload", "metadata")
+            v.aria_hidden()
+        }
         v.header { v =>
             v.class("hud-top")
             v.div { v =>

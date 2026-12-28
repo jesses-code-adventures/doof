@@ -41,14 +41,18 @@ pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.
     site.add_page("/", move doc)
     site.add_raw_file("world.wasm", "target/world.wasm")?
     for song in album.songs {
-        if !song.file.is_empty() && !bush.is_remote(song.file) {
-            let path = if std.sys.Fs.exists("public/${song.file}")? { "public/${song.file}" }
-                else if song.file.starts_with("audio/") { song.file.clone() }
-                else { "public/${song.file}" }
-            if !std.sys.Fs.exists(path)? { fail bush.BadConfig { message: "Missing audio file: $path" } }
-            if !path.starts_with("public/") { site.add_raw_file(song.file, path)? }
-        }
+        copy_media(mut site, song.file)?
+        copy_media(mut site, song.video)?
     }
     let report = site.build()?
     std.sys.Stdio.write_out(report.format_table())?
+}
+
+priv fn copy_media(mut site: web_build.Site, file: str) needs { std.sys.Fs } fails { std.sys.IoError, bush.BadConfig } {
+    if file.is_empty() || bush.is_remote(file) { return }
+    let path = if std.sys.Fs.exists("public/${file}")? { "public/${file}" }
+        else if file.starts_with("audio/") { file.clone() }
+        else { "public/${file}" }
+    if !std.sys.Fs.exists(path)? { fail bush.BadConfig { message: "Missing media file: $path" } }
+    if !path.starts_with("public/") { site.add_raw_file(file, path)? }
 }

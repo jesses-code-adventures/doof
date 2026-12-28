@@ -96,7 +96,7 @@ function lock(rig) {
 
 const hook = {
   mounted(el, ctx) {
-    const rig = { el, ctx, tracks: [], paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
+    const rig = { el, ctx, tracks: [], videoEl: el.querySelector("#video-screen"), paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
     rigs.set(el, rig);
     if (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname === "::1") {
       ctx.push("localdev", "1");
@@ -105,6 +105,9 @@ const hook = {
     const canvas = el.querySelector("#world");
     document.addEventListener("pointerlockchange", () => {
       ctx.push("lock", document.pointerLockElement === canvas ? "1" : "0");
+    }, { signal });
+    document.addEventListener("fullscreenchange", () => {
+      ctx.push("fullscreen", document.fullscreenElement === rig.videoEl ? "1" : "0");
     }, { signal });
     document.addEventListener("mousemove", (ev) => {
       if (document.pointerLockElement === canvas && !rig.paused)
@@ -174,12 +177,22 @@ const hook = {
         media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, audio format, and CORS settings.`), { signal: rig.abort.signal });
         return { ...stage, media };
       });
+      const video = msg.stages.find((s) => s.video)?.video;
+      if (video && rig.videoEl && !rig.videoEl.getAttribute("src")) {
+        rig.videoEl.src = new URL(video, document.baseURI).href;
+      }
     } else if (msg.kind === "start") {
       rig.started = true;
       rig.paused = false;
       el.querySelector("#pause-menu")?.close();
       play(rig);
       lock(rig);
+    } else if (msg.kind === "video") {
+      if (msg.visible) rig.videoEl?.play().catch(() => {});
+      else rig.videoEl?.pause();
+    } else if (msg.kind === "video-fullscreen") {
+      if (msg.on) rig.videoEl?.requestFullscreen?.().catch(() => {});
+      else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     } else if (msg.kind === "frame") {
       const changed = rig.paused !== msg.paused;
       rig.paused = msg.paused;
