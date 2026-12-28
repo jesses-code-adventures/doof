@@ -1,11 +1,12 @@
 namespace bush
 
-test "stage crossfade has a silent near field and quarter-gain handover" {
+test "stage keeps full gain across the 30 m clearing then crossfades to silence" {
     assert stage_gain(0.0) == 1.0
-    assert stage_gain(CLOSE) == 1.0
-    assert stage_gain(SPACING - EARSHOT) == 0.25
+    assert stage_gain(FULL_RADIUS) == 1.0
+    assert stage_gain(FULL_RADIUS + 1.0) < 1.0
+    assert stage_gain(EARSHOT - 1.0) > 0.0
     assert stage_gain(EARSHOT) == 0.0
-    assert stage_gain(SPACING - CLOSE) == 0.0
+    assert stage_gain(SPACING) == 0.0
     let previous = 1.0
     for i in 0..100u64 {
         let g = stage_gain(i.to_f32())
@@ -14,14 +15,12 @@ test "stage crossfade has a silent near field and quarter-gain handover" {
     }
 }
 
-test "bass stays near the stage" {
+test "bass stays clean across the clearing and rolls off faster than gain" {
     assert bass_cutoff(0.0) == 25.0
-    assert bass_cutoff(8.0) == 25.0
-    assert bass_cutoff(20.0) == 25.0
-    assert bass_cutoff(24.0) > 25.0 && bass_cutoff(24.0) < 70.0
-    assert bass_cutoff(SPACING / 2.0) > 350.0
-    assert bass_cutoff(44.0) == 500.0
-    assert bass_cutoff(48.0) == 500.0
+    assert bass_cutoff(FULL_RADIUS) == 25.0
+    assert bass_cutoff(FULL_RADIUS + BASS_FADE) == 500.0
+    assert bass_cutoff(EARSHOT) == 500.0
+    assert BASS_FADE < EARSHOT - FULL_RADIUS
 }
 
 test "irregular clearings keep acoustic spacing and grow without moving existing stages" {

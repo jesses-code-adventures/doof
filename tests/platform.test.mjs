@@ -77,7 +77,7 @@ assert.equal(medias[0].crossOrigin, "anonymous");
 assert.ok(medias[0].src.endsWith("always%20there.mp3"));
 send({ kind: "start" });
 assert.ok(medias.every((m) => m.playing && m.loop));
-assert.equal(audioContext.panners[0].panningModel, "HRTF");
+assert.equal(audioContext.panners[0].panningModel, "equalpower");
 assert.equal(audioContext.panners[0].rolloffFactor, 0);
 const frame = {
   kind: "frame", x: 24, z: 0, yaw: Math.PI / 2, volume: 0.3, muted: false, paused: false,

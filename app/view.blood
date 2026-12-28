@@ -85,6 +85,16 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.span { v => v.class("location-name"); v.text(s.album.songs[s.nearby].title.clone()) }
             }
         }
+        if s.dev && s.entered {
+            v.div { v =>
+                v.class("dev-hud"); v.aria_hidden()
+                v.span { v => v.text("${std.f32.round(s.fps).to_u64()} fps") }
+                if !s.album.songs.is_empty() {
+                    v.span { v => v.class("dev-sep"); v.text("·") }
+                    v.span { v => v.text("${s.metres} m") }
+                }
+            }
+        }
         if s.entered && !s.paused {
             v.div { v => v.class("crosshair"); v.aria_hidden() }
             v.div { v =>

@@ -40,6 +40,8 @@ pub struct State {
     pub nearby: u64 = 0u64
     pub metres: u64 = 18u64
     pub low_quality: bool = false
+    pub dev: bool = false
+    pub fps: f32 = 0.0
     pub error: str = ""
     pub meters: Vec<f32> = []
     pub target_meters: Vec<f32> = []
@@ -238,7 +240,7 @@ pub fn wake(mut s: State, mut cmds: web.Cmds<Msg>) {
     }
 }
 
-pub fn gentle_lights(s: State) -> bool { s.soft_lights ?? s.reduced }
+pub fn gentle_lights(s: State) -> bool { s.soft_lights ?? false }
 
 pub fn step_lights(mut s: State, dt: f32) {
     for i in 0..s.meters.len() {
@@ -257,6 +259,10 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         s.raf_pending = false
         if s.hidden || s.gpu_lost { return false }
         let f = web.FrameEvent.parse(payload)
+        if s.dev && f.dt_ms > 0.0 {
+            let instant = 1000.0 / f.dt_ms.to_f32()
+            if s.fps <= 0.0 { s.fps = instant } else { s.fps += (instant - s.fps) * 0.1 }
+        }
         let dt = std.f32.min(0.05, std.f32.max(0.0, f.dt_ms.to_f32() / 1000.0))
         if !s.paused {
             if !s.reduced { s.time += dt }
@@ -306,6 +312,7 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
     } else if kind == web.HOST_PORT.to_u32() {
         let p = web.PortEvent.parse(payload)
         if p.event == "ready" { configure(s, mut cmds) }
+        else if p.event == "localdev" { s.dev = true; return false }
         else if p.event == "resume" { enter(mut s, mut cmds); return true }
         else if p.event == "pause" { pause(mut s, mut cmds); return true }
         else if p.event == "look" && !s.paused {

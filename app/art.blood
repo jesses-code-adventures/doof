@@ -221,7 +221,7 @@ vec2 scene(vec3 p) {
     vec2 t=tree.xy;
     vec3 q=p-vec3(t.x,0,t.y);
     float seed=tree.z;
-    if(seed>=0.) {
+    if(seed>=0. && abs(q.y)<23. && dot(q.xz,q.xz)<36.) {
         float height=(6.+seed*15.)/(11.+seed*3.);
         float width=.75+fract(seed*13.7)*.5;
         float treeScale=min(height,width);
@@ -252,21 +252,23 @@ vec2 scene(vec3 p) {
             vec3 b=p-vec3(shrub.x,0,shrub.y);
             float h=.35+shrub.z*.75;
             float r=.5+fract(shrub.z*19.23)*.8;
-            float leaves=ellipsoid(b-vec3(0,h*.55,0),vec3(r,h*.65,r*.8));
-            leaves=min(leaves,ellipsoid(b-vec3(r*.6,h*.45,r*.2),vec3(r*.65,h*.5,r*.6)));
-            leaves=min(leaves,ellipsoid(b-vec3(-r*.5,h*.4,-r*.3),vec3(r*.6,h*.45,r*.65)));
-            leaves+=sin(b.x*14.+b.z*9.)*sin(b.y*16.+b.z*7.)*.045;
-            hit=pick(hit,vec2(leaves,3.));
+            if(length(b.xz)<=r+.5 && b.y<=h*1.15 && b.y>-.1) {
+                float leaves=ellipsoid(b-vec3(0,h*.55,0),vec3(r,h*.65,r*.8));
+                leaves=min(leaves,ellipsoid(b-vec3(r*.6,h*.45,r*.2),vec3(r*.65,h*.5,r*.6)));
+                leaves=min(leaves,ellipsoid(b-vec3(-r*.5,h*.4,-r*.3),vec3(r*.6,h*.45,r*.65)));
+                leaves+=sin(b.x*14.+b.z*9.)*sin(b.y*16.+b.z*7.)*.045;
+                hit=pick(hit,vec2(leaves,3.));
+            }
         }
     }
     vec3 c=stageCell(p.xz);
-    if(c.z>=0.) {
+    if(c.z>=0. && length(p.xz-u_stages[int(c.z)].xy)<13.5*u_stages[int(c.z)].w) {
         vec2 shape=stageShape(stageLocal(p,c.z),stageId(c.z));
         shape.x*=u_stages[int(c.z)].w;
         hit=pick(hit,shape);
     }
     vec4 path=trailAt(p.xz);
-    if(path.w>=0. && path.x>=0. && path.x<=path.z) {
+    if(path.w>=0. && abs(path.y)<3.5 && path.x>=0. && path.x<=path.z) {
         float span=13.+hash(vec2(path.w,17.))*5.;
         float along=mod(path.x,span)-span*.5;
         float side=path.y-2.4-.2*sin(path.x*.17+path.w);
@@ -340,31 +342,34 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
     vec3 illumination=ambient+vec3(.22,.31,.34)*moon;
     if(c.z>=0.) {
         vec3 m=music(c.z);
-        vec3 tint=mix(vec3(1.,.55,.25),palette(id),.65);
+        vec3 tint=mix(vec3(1.,.55,.25),palette(id+.6*m.x),.65);
         float dist=length(a-vec3(0,4.,0));
         float down=max(dot(n,normalize(vec3(0,5,0)-a)),0.);
-        illumination+=tint*(1.2+m.x*6.+m.y*2.)*down/(1.+dist*dist*.045);
+        illumination+=tint*(1.5+m.x*22.+m.y*5.)*down/(1.+dist*dist*.045);
         vec3 up=vec3(0,1.,0)-a;
-        illumination+=palette(id+.8)*(.3+m.y*4.)*max(dot(n,normalize(up)),0.)/(1.+dot(up,up)*.08);
+        illumination+=palette(id+.8+.4*m.y)*(.4+m.y*12.)*max(dot(n,normalize(up)),0.)/(1.+dot(up,up)*.08);
         vec3 l=a-lampPosition(a,id);
         illumination+=vec3(1.,.46,.16)*max(dot(n,normalize(-l)),.15)*3./(1.+dot(l,l)*.5);
-        illumination+=tint*(.15+m.x*1.5)*exp(-length(a.xz)*.065)*exp(-p.y*.12);
+        illumination+=tint*(.3+m.x*6.)*exp(-length(a.xz)*.065)*exp(-p.y*.12);
+    }
+    if(mat>8.5) {
+        vec3 m=music(c.z);
+        return palette(id+.5*m.y)*(.4+16.*m.x+5.*m.y+4.*m.z);
+    }
+    if(mat>6.5) {
+        vec3 m=c.z>=0.?music(c.z):vec3(0);
+        // Lanterns and fairy lights pulse with their stage only when close; distant forest lights stay calm.
+        float prox=c.z>=0.?1.0-smoothstep(12.0,35.0,length(a.xz)):0.0;
+        float react=(m.x*8.+m.y*5.+m.z*3.)*prox;
+        vec3 emit=mat>7.5?vec3(1.,.72,.35):vec3(1.,.47,.16);
+        float ribs=mat<7.5?(.86+.14*cos(p.y*45.)):1.;
+        return emit*(.7+react)*ribs;
     }
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
     vec3 l=p-vec3(t.x+.9,2.4,t.y);
     if(tree.z>.48)
         illumination+=vec3(1.,.46,.14)*1.8/(1.+dot(l,l)*.9);
-    if(mat>8.5) {
-        vec3 m=music(c.z);
-        return palette(id+.2*m.y)*(.12+4.*m.x+1.5*m.y+1.5*m.z);
-    }
-    if(mat>6.5) {
-        vec3 m=c.z>=0.?music(c.z):vec3(0);
-        vec3 emit=mat>7.5?vec3(1.,.72,.35):vec3(1.,.47,.16);
-        float ribs=mat<7.5?(.86+.14*cos(p.y*45.)):1.;
-        return emit*(.9+m.y*1.4+m.z)*ribs;
-    }
     return color*illumination;
 }
 
@@ -409,20 +414,27 @@ void main() {
         if(h.x<eps) { mat=h.y; found=true; break; }
         vec3 c=stageCell(p.xz);
         if(c.z>=0.) {
-            glow+=atmosphere(stageLocal(p,c.z),c.z)*min(h.x,2.5);
+            if(length(p.xz-u_stages[int(c.z)].xy)<55.0*u_stages[int(c.z)].w)
+                glow+=atmosphere(stageLocal(p,c.z),c.z)*min(h.x,2.5);
         }
         t+=clamp(h.x*.8,.016,3.0);
         if(t>125.) break;
     }
-    vec3 col=sky(rd);
+    vec3 col;
     if(found) {
-        float e=.025;
-        vec3 n=normalize(vec3(scene(p+vec3(e,0,0)).x-scene(p-vec3(e,0,0)).x,
-            scene(p+vec3(0,e,0)).x-scene(p-vec3(0,e,0)).x,
-            scene(p+vec3(0,0,e)).x-scene(p-vec3(0,0,e)).x));
+        vec3 n;
+        if(mat<1.5) n=vec3(0.,1.,0.);
+        else {
+            float e=.025;
+            n=normalize(vec3(scene(p+vec3(e,0,0)).x-scene(p-vec3(e,0,0)).x,
+                scene(p+vec3(0,e,0)).x-scene(p-vec3(0,e,0)).x,
+                scene(p+vec3(0,0,e)).x-scene(p-vec3(0,0,e)).x));
+        }
         col=lightAt(p,n,mat);
         float fog=1.-exp(-t*(.015+.012*exp(-max(p.y,0.)*.32)));
         col=mix(col,fogColor+vec3(.015,.025,.025)*noise(p.xz*.04+u_time*.009),fog);
+    } else {
+        col=sky(rd);
     }
     col+=glow;
     // Drifting motes in the near field.

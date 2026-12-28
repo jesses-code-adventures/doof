@@ -48,34 +48,45 @@ test "keyboard input works when the browser supplies key without a physical code
     assert s.paused
 }
 
-test "each track drives its own lights and reduced motion slows rather than disables them" {
+test "reactive is the default response and each track drives only its own lights" {
     let raw = r#"{"title":"Night","artist":"","songs":[{"title":"One"},{"title":"Two"}]}"#
-    let normal = new_state(raw)
-    let reduced = new_state(raw)
-    reduced.reduced = true
-    normal.target_meters[0] = 1.0
-    reduced.target_meters[0] = 1.0
-    step_lights(mut normal, 0.05)
-    step_lights(mut reduced, 0.05)
-    assert normal.meters[0] > 0.7
-    assert reduced.meters[0] > 0.0 && reduced.meters[0] < 0.05
-    assert normal.meters[3] == 0.0 && reduced.meters[3] == 0.0
-    normal.target_meters[0] = 0.0
-    let previous = normal.meters[0]
-    step_lights(mut normal, 0.05)
-    assert normal.meters[0] > 0.0 && normal.meters[0] < previous
-}
-
-test "lighting can opt into reactive response without changing other reduced-motion preferences" {
-    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
+    let s = new_state(raw)
     s.reduced = true
-    assert gentle_lights(s)
-    let cmds = web.Cmds.new<Msg>()
-    let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
-    assert !gentle_lights(s) && s.reduced
+    assert !gentle_lights(s)
     s.target_meters[0] = 1.0
     step_lights(mut s, 0.05)
     assert s.meters[0] > 0.7
+    assert s.meters[3] == 0.0
+    s.target_meters[0] = 0.0
+    let previous = s.meters[0]
+    step_lights(mut s, 0.05)
+    assert s.meters[0] > 0.0 && s.meters[0] < previous
+}
+
+test "gentle lighting is opt-in and much slower than the reactive default" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
+    s.reduced = true
+    let cmds = web.Cmds.new<Msg>()
     let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
-    assert gentle_lights(s)
+    assert gentle_lights(s) && s.reduced
+    s.meters[0] = 0.0
+    s.target_meters[0] = 1.0
+    step_lights(mut s, 0.05)
+    assert s.meters[0] < 0.05
+    let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
+    assert !gentle_lights(s)
+}
+
+test "dev HUD reports smoothed frame rate and nearest-stage distance" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
+    s.dev = true
+    s.entered = true; s.paused = false
+    s.pos = Point { x: 30.0, z: 0.0 }
+    s.hud_elapsed = 0.5
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,16", mut cmds)
+    assert s.fps == 62.5
+    assert s.metres == 30u64
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1016,32", mut cmds)
+    assert s.fps < 62.5 && s.fps > 31.0
 }

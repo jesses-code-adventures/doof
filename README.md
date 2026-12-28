@@ -25,8 +25,8 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Hiding the tab also pauses it; resume explicitly.
 - The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting.
-- Reduced-motion preferences freeze tree sway and drifting motes, slow cloud drift, and keep beams stationary; lighting still responds gently, with slower, lower-contrast colour changes.
-- The pause menu's **Lighting** setting switches between **Gentle** and **Reactive**. It follows your reduced-motion preference initially; opting into reactive lights leaves the other motion preferences unchanged.
+- Reduced-motion preferences freeze tree sway and drifting motes and slow cloud drift; lighting stays **Reactive by default** regardless of the motion setting.
+- The pause menu's **Lighting** setting switches between **Reactive** (default) and **Gentle**. Gentle slows the response and keeps beams stationary for anyone who prefers it.
 
 ## Your tracks → your stages
 
@@ -61,15 +61,15 @@ Tracks loop independently and continuously while exploring. Walking away never r
 
 | Distance from stage | Track gain |
 | --- | --- |
-| 0–8 m | 100% |
-| 24 m | 25% |
+| 0–30 m | 100% (unfiltered) |
+| 30–48 m | crossfade to silence |
 | 48 m and beyond | Silent |
 
-The smooth curve is calibrated so that along the path to an adjacent stage, the old stage is at **25% gain when the next stage reaches earshot**. Within 8 m of a stage, all other stages are silent. Gain is linear amplitude, not perceived loudness; listening calibration with the actual masters remains important.
+Full, unfiltered audio extends across a **30 m** clearing; beyond that the track crossfades to silence at earshot (48 m). Gain is linear amplitude, not perceived loudness; listening calibration with the actual masters remains important.
 
-Two cascaded high-pass filters per stage stay at **25 Hz throughout a 20 m clearing**, then rise smoothly to **500 Hz at 44 m**, removing bass much faster than upper frequencies during the handover. HRTF panners track the listener's position and heading; short parameter ramps prevent zipper noise. A master compressor catches overlapping peaks, but is not a substitute for sensible track mastering.
+Two cascaded high-pass filters per stage stay at **25 Hz throughout the 30 m clearing**, then rise smoothly to **500 Hz at 38 m**, removing bass faster than the gain fade so the low end never clashes during the handover. Equal-power panners track the listener's position and heading for stereo placement only; the tone is determined purely by physical distance, so facing a stage never changes the sound. Short parameter ramps prevent zipper noise. A master compressor catches overlapping peaks, but is not a substitute for sensible track mastering.
 
-Each stage measures its own **pre-distance-filter** bass, midrange, and treble. Bass drives its illuminated halo and light pools; upper bands change the canopy wash, fairy lights, and coloured beams through the mist. Normal response uses a fast attack and soft release. Reduced-motion response takes about 1.2 seconds and keeps beams stationary. No microphone access, generated music, fake beat clock, or flashing strobe.
+Each stage measures its own **pre-distance-filter** bass, midrange, and treble. Bass drives its illuminated halo, light pools, and the lanterns and fairy lights nearest the stage; upper bands shift the stage's hue and sweep the coloured beams through the mist. The Reactive default uses a fast attack and soft release; Gentle takes about 1.2 seconds and keeps beams stationary. No microphone access, generated music, fake beat clock, or flashing strobe.
 
 ## Code
 

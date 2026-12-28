@@ -2,7 +2,8 @@ namespace bush
 
 pub const SPACING: f32 = 72.0
 pub const EARSHOT: f32 = 48.0
-pub const CLOSE: f32 = 8.0
+pub const FULL_RADIUS: f32 = 30.0
+pub const BASS_FADE: f32 = 8.0
 
 @derive(std.Json)
 pub struct Song {
@@ -154,16 +155,16 @@ pub fn smooth(t: f32) -> f32 {
     v * v * (3.0 - 2.0 * v)
 }
 
-// Adjacent stages: at first earshot (48 m), the previous stage is 24 m away at 0.25 gain.
+// Full, unfiltered audio across the 30 m clearing, then a crossfade to silence at earshot.
 pub fn stage_gain(d: f32) -> f32 {
-    if d <= CLOSE { 1.0 }
-    else if d <= SPACING - EARSHOT { 1.0 - 0.75 * smooth((d - CLOSE) / 16.0) }
-    else { 0.25 * (1.0 - smooth((d - 24.0) / 24.0)) }
+    if d <= FULL_RADIUS { 1.0 }
+    else if d <= EARSHOT { 1.0 - smooth((d - FULL_RADIUS) / (EARSHOT - FULL_RADIUS)) }
+    else { 0.0 }
 }
 
-// Keep bass across the clearing (20 m); two cascaded high-passes remove it through the handover.
+// Bass stays clean across the 30 m clearing and rolls off faster than gain so low end never clashes.
 pub fn bass_cutoff(d: f32) -> f32 {
-    25.0 + 475.0 * smooth((d - 20.0) / 24.0)
+    25.0 + 475.0 * smooth((d - FULL_RADIUS) / BASS_FADE)
 }
 
 pub fn nearest(p: Point, stages: [Stage]) -> u64 {

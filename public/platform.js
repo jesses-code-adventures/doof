@@ -59,7 +59,9 @@ function ensureAudio(rig) {
       track.gain = rig.audio.createGain();
       track.gain.gain.value = 0;
       track.panner = rig.audio.createPanner();
-      track.panner.panningModel = "HRTF";
+      // Equalpower keeps left/right placement but applies no spectral filter, so
+      // turning to face a stage changes only the stereo balance, never the tone.
+      track.panner.panningModel = "equalpower";
       // Blood owns attenuation; applying Web Audio's distance law too would double it.
       track.panner.rolloffFactor = 0;
       setPosition(track.panner, track.x, 1.7, track.z, rig.audio.currentTime);
@@ -96,6 +98,9 @@ const hook = {
   mounted(el, ctx) {
     const rig = { el, ctx, tracks: [], paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
     rigs.set(el, rig);
+    if (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname === "::1") {
+      ctx.push("localdev", "1");
+    }
     const signal = rig.abort.signal;
     const canvas = el.querySelector("#world");
     document.addEventListener("pointerlockchange", () => {
@@ -195,6 +200,9 @@ const hook = {
         smooth(listener.forwardX, fx, now); smooth(listener.forwardY, 0, now); smooth(listener.forwardZ, fz, now);
         smooth(listener.upX, 0, now); smooth(listener.upY, 1, now); smooth(listener.upZ, 0, now);
       } else listener.setOrientation(fx, 0, fz, 0, 1, 0);
+      // Audio analysis is inherently ~12 Hz; don't re-encode/re-decode spectrum every rAF.
+      if (now - (rig.lastMetersAt ?? -1) < 0.08) return;
+      rig.lastMetersAt = now;
       const levels = [];
       for (let i = 0; i < rig.tracks.length; i++) {
         const track = rig.tracks[i], voice = msg.voices[i];
