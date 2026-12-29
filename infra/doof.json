@@ -1,0 +1,192 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "doof private media/site bucket, CloudFront, DNS and GitHub OIDC deployment",
+  "Parameters": {
+    "DomainName": { "Type": "String" },
+    "HostedZoneId": { "Type": "AWS::Route53::HostedZone::Id" },
+    "CertificateArn": { "Type": "String" },
+    "GitHubRepository": { "Type": "String" }
+  },
+  "Resources": {
+    "Bucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BucketName": { "Fn::Sub": "doof-${AWS::AccountId}-${AWS::Region}" },
+        "OwnershipControls": { "Rules": [{ "ObjectOwnership": "BucketOwnerEnforced" }] },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true, "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true, "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            { "ServerSideEncryptionByDefault": { "SSEAlgorithm": "AES256" } }
+          ]
+        },
+        "CorsConfiguration": {
+          "CorsRules": [{
+            "AllowedOrigins": ["*"], "AllowedMethods": ["GET", "HEAD"], "AllowedHeaders": ["*"],
+            "ExposedHeaders": ["Accept-Ranges", "Content-Range", "Content-Length", "ETag"],
+            "MaxAge": 3600
+          }]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [{ "Id": "AbortIncompleteUploads", "Status": "Enabled", "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 } }]
+        }
+      }
+    },
+    "OriginAccess": {
+      "Type": "AWS::CloudFront::OriginAccessControl",
+      "Properties": {
+        "OriginAccessControlConfig": {
+          "Name": "doof", "OriginAccessControlOriginType": "s3",
+          "SigningBehavior": "always", "SigningProtocol": "sigv4"
+        }
+      }
+    },
+    "CachePolicy": {
+      "Type": "AWS::CloudFront::CachePolicy",
+      "Properties": {
+        "CachePolicyConfig": {
+          "Name": "doof", "MinTTL": 0, "DefaultTTL": 3600, "MaxTTL": 31536000,
+          "ParametersInCacheKeyAndForwardedToOrigin": {
+            "EnableAcceptEncodingGzip": true, "EnableAcceptEncodingBrotli": true,
+            "CookiesConfig": { "CookieBehavior": "none" },
+            "HeadersConfig": { "HeaderBehavior": "none" },
+            "QueryStringsConfig": { "QueryStringBehavior": "none" }
+          }
+        }
+      }
+    },
+    "HeadersPolicy": {
+      "Type": "AWS::CloudFront::ResponseHeadersPolicy",
+      "Properties": {
+        "ResponseHeadersPolicyConfig": {
+          "Name": "doof",
+          "CorsConfig": {
+            "AccessControlAllowCredentials": false,
+            "AccessControlAllowOrigins": { "Items": ["*"] },
+            "AccessControlAllowMethods": { "Items": ["GET", "HEAD", "OPTIONS"] },
+            "AccessControlAllowHeaders": { "Items": ["*"] },
+            "AccessControlExposeHeaders": { "Items": ["Accept-Ranges", "Content-Range", "Content-Length", "ETag"] },
+            "AccessControlMaxAgeSec": 3600, "OriginOverride": true
+          },
+          "SecurityHeadersConfig": {
+            "ContentTypeOptions": { "Override": true },
+            "FrameOptions": { "FrameOption": "DENY", "Override": true },
+            "ReferrerPolicy": { "ReferrerPolicy": "strict-origin-when-cross-origin", "Override": true }
+          }
+        }
+      }
+    },
+    "Distribution": {
+      "Type": "AWS::CloudFront::Distribution",
+      "Properties": {
+        "DistributionConfig": {
+          "Comment": "doof interactive album",
+          "Enabled": true, "IPV6Enabled": true, "HttpVersion": "http2and3",
+          "DefaultRootObject": "index.html", "PriceClass": "PriceClass_All",
+          "Aliases": [{ "Ref": "DomainName" }],
+          "ViewerCertificate": {
+            "AcmCertificateArn": { "Ref": "CertificateArn" },
+            "SslSupportMethod": "sni-only", "MinimumProtocolVersion": "TLSv1.2_2021"
+          },
+          "Origins": [
+            {
+              "Id": "site", "DomainName": { "Fn::GetAtt": ["Bucket", "RegionalDomainName"] },
+              "OriginPath": "/site", "S3OriginConfig": { "OriginAccessIdentity": "" },
+              "OriginAccessControlId": { "Ref": "OriginAccess" }
+            },
+            {
+              "Id": "media", "DomainName": { "Fn::GetAtt": ["Bucket", "RegionalDomainName"] },
+              "S3OriginConfig": { "OriginAccessIdentity": "" },
+              "OriginAccessControlId": { "Ref": "OriginAccess" }
+            }
+          ],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "site", "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": ["GET", "HEAD", "OPTIONS"], "CachedMethods": ["GET", "HEAD", "OPTIONS"],
+            "Compress": true, "CachePolicyId": { "Ref": "CachePolicy" },
+            "OriginRequestPolicyId": "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf",
+            "ResponseHeadersPolicyId": { "Ref": "HeadersPolicy" }
+          },
+          "CacheBehaviors": [{
+            "PathPattern": "media/*", "TargetOriginId": "media", "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": ["GET", "HEAD", "OPTIONS"], "CachedMethods": ["GET", "HEAD", "OPTIONS"],
+            "Compress": false, "CachePolicyId": { "Ref": "CachePolicy" },
+            "OriginRequestPolicyId": "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf",
+            "ResponseHeadersPolicyId": { "Ref": "HeadersPolicy" }
+          }]
+        }
+      }
+    },
+    "BucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": { "Ref": "Bucket" },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow", "Principal": { "Service": "cloudfront.amazonaws.com" },
+            "Action": "s3:GetObject", "Resource": { "Fn::Sub": "${Bucket.Arn}/*" },
+            "Condition": { "StringEquals": { "AWS:SourceArn": { "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}" } } }
+          }]
+        }
+      }
+    },
+    "DnsV4": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": { "Ref": "HostedZoneId" }, "Name": { "Ref": "DomainName" }, "Type": "A",
+        "AliasTarget": { "HostedZoneId": "Z2FDTNDATAQYW2", "DNSName": { "Fn::GetAtt": ["Distribution", "DomainName"] } }
+      }
+    },
+    "DnsV6": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": { "Ref": "HostedZoneId" }, "Name": { "Ref": "DomainName" }, "Type": "AAAA",
+        "AliasTarget": { "HostedZoneId": "Z2FDTNDATAQYW2", "DNSName": { "Fn::GetAtt": ["Distribution", "DomainName"] } }
+      }
+    },
+    "DeployRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "doof-github-deploy",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": { "Federated": { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com" } },
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:sub": { "Fn::Sub": "repo:${GitHubRepository}:ref:refs/heads/main" }
+              }
+            }
+          }]
+        },
+        "Policies": [{
+          "PolicyName": "PublishSiteOnly",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"],
+              "Resource": { "Fn::Sub": "${Bucket.Arn}/site/*" }
+            }, {
+              "Effect": "Allow", "Action": "s3:ListBucket",
+              "Resource": { "Fn::GetAtt": ["Bucket", "Arn"] }
+            }]
+          }
+        }]
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": { "Value": { "Ref": "Bucket" } },
+    "DistributionId": { "Value": { "Ref": "Distribution" } },
+    "SiteUrl": { "Value": { "Fn::Sub": "https://${DomainName}" } },
+    "DeployRoleArn": { "Value": { "Fn::GetAtt": ["DeployRole", "Arn"] } }
+  }
+}

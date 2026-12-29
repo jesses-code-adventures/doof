@@ -14,7 +14,7 @@ pub fn main() -> u8 {
 }
 
 pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bush.BadConfig } {
-    let raw = std.sys.Fs.read_text("public/album.json")?
+    let raw = std.sys.Fs.read_text("target/album.json")?
     let album = bush.parse_album(raw)?
     let v = web.View.new<web.NoMsg>()
     v.main_el { v =>

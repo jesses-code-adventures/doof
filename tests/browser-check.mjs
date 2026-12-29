@@ -84,6 +84,8 @@ try {
   assert.ok(renderChecks.palette.every(Boolean));
   assert.ok(renderChecks.trees.every(Boolean), "all five native tree variants must have bark, foliage, and bounded geometry");
   assert.ok(renderChecks.aerialRoots, "the fig's aerial roots must extend continuously from the ground to its limbs");
+  assert.ok(renderChecks.bareTreeRatio, "roughly one in five seed values must produce a bare tree, across all species");
+  assert.ok(renderChecks.bareTrees.every(Boolean), "bare trees must have forked branches, open crowns, and bounded geometry");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
   assert.equal(renderChecks.glError, 0);

@@ -82,6 +82,7 @@ void main() {
         pass=length(lightColor(0.,1.)-vec3(.91,.33,0.))<.001;
     } else if(i>=30 && i<=34) {
         float species=float(i-30), seed=(species+.5)/5.;
+        if(bareTree(seed)) seed+=1./255.;
         vec3 scale=vec3(.75+fract(seed*13.7)*.35,.65+fract(seed*19.23)*.65,.75+fract(seed*13.7)*.35);
         vec3 crown=vec3(0);
         if(i==30) crown=vec3((seed-.5)*2.,11.9+seed*3.,0);
@@ -102,6 +103,27 @@ void main() {
             vec2 root=treeShape(vec3(s*(1.7+h*.5/8.),h,s*.8)*scale,seed);
             pass=pass && root.x<0. && abs(root.y-2.4)<.01;
         }
+    } else if(i==36) {
+        int bare=0;
+        int counts[5]=int[5](0,0,0,0,0);
+        for(int n=0;n<256;n++) {
+            float seed=float(n)/255.;
+            if(bareTree(seed)) {
+                bare++;
+                counts[int(min(floor(seed*5.),4.))]++;
+            }
+        }
+        pass=bare==52;
+        for(int species=0;species<5;species++) pass=pass && counts[species]>=10 && counts[species]<=11;
+    } else if(i>=37 && i<=41) {
+        float species=float(i-37), seed=(25.+species*50.)/255.;
+        vec3 scale=vec3(.75+fract(seed*13.7)*.35,.65+fract(seed*19.23)*.65,.75+fract(seed*13.7)*.35);
+        float crown=species<.5?11.+seed*3.:species<1.5?6.:species<2.5?11.:species<3.5?10.:8.;
+        vec2 fork=treeShape(vec3(2.5,crown*.85,.8)*scale,seed);
+        vec2 gap=treeShape(vec3(0,crown+.8,1.8)*scale,seed);
+        pass=bareTree(seed) && fork.x<0. && abs(fork.y-(2.+species*.1))<.01 &&
+             gap.x>.1 && gap.y<2.5 &&
+             treeShape(vec3(6.,4.,0),seed).x>0. && treeShape(vec3(0,23.,0),seed).x>0.;
     } else {
         fragColor=vec4(sky(normalize(vec3((float(i)-9.)*.22,.45+float(i%3)*.12,-1.))),1.);
         return;
@@ -116,12 +138,12 @@ void main() {
   const blending = gl.isEnabled(gl.BLEND);
   const target = gl.createTexture(), fb = gl.createFramebuffer(), quad = gl.createVertexArray();
   gl.bindTexture(gl.TEXTURE_2D, target);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 36, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 42, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
-  gl.bindVertexArray(quad); gl.viewport(0, 0, 36, 1); gl.disable(gl.BLEND); gl.useProgram(program);
+  gl.bindVertexArray(quad); gl.viewport(0, 0, 42, 1); gl.disable(gl.BLEND); gl.useProgram(program);
   gl.uniform4fv(gl.getUniformLocation(program, "u_speaker"), geometry);
   gl.uniform4fv(gl.getUniformLocation(program, "u_colors[0]"), [1, 0, 0, 1]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_secondary[0]"), [.91, .33, 0, 0]);
@@ -129,8 +151,8 @@ void main() {
     gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
     gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const data = new Uint8Array(144);
-    gl.readPixels(0, 0, 36, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const data = new Uint8Array(168);
+    gl.readPixels(0, 0, 42, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
     return data;
   };
   const start = draw(0, 4), later = draw(180, 4), noVideo = draw(0, 0);
@@ -141,6 +163,8 @@ void main() {
     palette: [27, 28, 29].map(i => start[i * 4] === 255),
     trees: [30, 31, 32, 33, 34].map(i => start[i * 4] === 255),
     aerialRoots: start[35 * 4] === 255,
+    bareTreeRatio: start[36 * 4] === 255,
+    bareTrees: [37, 38, 39, 40, 41].map(i => start[i * 4] === 255),
     cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),
     videoScreen: start[16 * 4] === 255 && noVideo[16 * 4] === 0 && noVideo[17 * 4] === 255,
     screenBits: [start[16 * 4], start[17 * 4], noVideo[16 * 4], noVideo[17 * 4]],

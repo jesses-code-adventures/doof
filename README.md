@@ -2,6 +2,8 @@
 
 A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: eucalypts, banksias, she-oaks, paperbarks and Moreton Bay figs with aerial roots, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
 
+Roughly one in five trees is a bare, branching snag, scattered deterministically across the species. These suggest dead or stressed trees, not seasonal leaf drop: most of the living trees here are evergreen. Figs retain their aerial roots even when bare.
+
 ## Run
 
 Requires Blood 0.0.25, Clang, `wasm-ld` (Homebrew: `brew install lld`), and Python 3.
@@ -72,6 +74,20 @@ To create a song-specific design, register a name/ID in `style_id()` in `app/wor
 - `https://…`: streamed directly by the browser, including S3/CDN and signed URLs. HTTPS sources are not downloaded by the build.
 - Cross-origin sources need CORS allowing the site's origin (`GET` / `HEAD`, and byte ranges for seeking). Signed URLs must remain valid for the listening session. The static config is public: never put AWS credentials in it.
 
+Use `file_local` / `video_local` alongside the uploaded `file` / `video` URLs:
+
+```json
+{
+  "title": "Seeing",
+  "file": "https://doof.soundsystems.dev/media/<hash>/audio/seeing.mp3",
+  "file_local": "audio/seeing.mp3",
+  "video": "https://doof.soundsystems.dev/media/<hash>/audio/seeing%20video.av.web.mp4",
+  "video_local": "audio/seeing video.av.web.mp4"
+}
+```
+
+`make build` (or `bash scripts/build.sh`) prefers existing local copies, so you can preview without S3 requests. If a local copy is absent, it falls back to the uploaded URL. `make release` and `make deploy` always use uploaded URLs, even when local copies exist. Local fields are build-only and are removed from the generated config; the tracked `public/album.json` is not changed by building.
+
 The supplied media are configured already. Source audio/video and generated builds are ignored by Git; keep your media backed up separately. Only use music you have permission to publish.
 
 ## Deploy to AWS
@@ -89,7 +105,7 @@ This creates the `doof-certificate` stack in `us-east-1` and the `doof` stack in
 To publish or replace songs/videos:
 
 1. Keep originals in the ignored `audio/` directory (or under `public/` for other relative media paths).
-2. Set new entries' `file` / `video` paths in `public/album.json`, or replace a previously uploaded file at its original local path.
+2. Set `file_local` / `video_local` in `public/album.json`, or replace the file at its existing local path. New entries may leave `file` / `video` empty until upload.
 3. Run:
 
 ```sh
@@ -97,7 +113,7 @@ python3 scripts/deploy.py media --dry-run  # preview URL changes; no AWS calls
 make media                              # defaults to AWS_PROFILE=sound-systems
 ```
 
-`make media` uploads configured audio/video to `media/<sha256>/<original-path>` and updates `public/album.json` only after every upload succeeds. Commit those URLs, not the files. Unchanged files keep their URLs; each changed file gets a new one. URLs retain the original local path, so subsequent uploads can find replacements. A fresh clone without local media keeps the uploaded URLs and builds without downloading songs. Other HTTPS media URLs are preserved.
+`make media` uploads from `file_local` / `video_local` to `media/<sha256>/<original-path>` and updates only the corresponding `file` / `video` URLs after every upload succeeds. Commit the URLs and local paths, not the files. Unchanged files keep their URLs; each changed file gets a new one. Older entries with relative `file` / `video` values are migrated automatically. A fresh clone without local media can build for production without downloading songs. Other HTTPS media URLs are preserved.
 
 To deploy locally, run `make deploy`; otherwise push the changes to `main`. `make test` runs Blood, platform, GPU and Python checks. The workflow pins Blood 0.0.25, verifies its archive checksum, and builds on Linux.
 
