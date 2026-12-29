@@ -1,4 +1,4 @@
-// Run inside the browser to check the actual compiled stage geometry.
+// Run inside the browser to check the actual compiled scene geometry.
 export function renderProbe() {
   const gl = document.querySelector("#world").getContext("webgl2");
   const original = gl.getParameter(gl.CURRENT_PROGRAM);
@@ -80,6 +80,28 @@ void main() {
         pass=length(lightColor(0.,-1.)-vec3(0.,1.,1.))<.001;
     } else if(i==29) {
         pass=length(lightColor(0.,1.)-vec3(.91,.33,0.))<.001;
+    } else if(i>=30 && i<=34) {
+        float species=float(i-30), seed=(species+.5)/5.;
+        vec3 scale=vec3(.75+fract(seed*13.7)*.35,.65+fract(seed*19.23)*.65,.75+fract(seed*13.7)*.35);
+        vec3 crown=vec3(0);
+        if(i==30) crown=vec3((seed-.5)*2.,11.9+seed*3.,0);
+        else if(i==31) crown=vec3(0,6.8,0);
+        else if(i==32) crown=vec3(seed-.5,9.5,0);
+        else if(i==33) crown=vec3(0,11.2,0);
+        else crown=vec3(0,9.,0);
+        vec2 leaf=treeShape(crown*scale,seed), bark=treeShape(vec3(0,.2,0),seed);
+        pass=leaf.x<0. && abs(leaf.y-(3.+species*.1))<.01 &&
+             bark.x<0. && abs(bark.y-(2.+species*.1))<.01 &&
+             treeShape(vec3(6.,4.,0),seed).x>0. && treeShape(vec3(0,23.,0),seed).x>0.;
+    } else if(i==35) {
+        float seed=.9;
+        vec3 scale=vec3(.75+fract(seed*13.7)*.35,.65+fract(seed*19.23)*.65,.75+fract(seed*13.7)*.35);
+        pass=true;
+        for(int side=-1;side<=1;side+=2) for(int y=0;y<=6;y+=2) {
+            float s=float(side), h=float(y);
+            vec2 root=treeShape(vec3(s*(1.7+h*.5/8.),h,s*.8)*scale,seed);
+            pass=pass && root.x<0. && abs(root.y-2.4)<.01;
+        }
     } else {
         fragColor=vec4(sky(normalize(vec3((float(i)-9.)*.22,.45+float(i%3)*.12,-1.))),1.);
         return;
@@ -94,12 +116,12 @@ void main() {
   const blending = gl.isEnabled(gl.BLEND);
   const target = gl.createTexture(), fb = gl.createFramebuffer(), quad = gl.createVertexArray();
   gl.bindTexture(gl.TEXTURE_2D, target);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 30, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 36, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
-  gl.bindVertexArray(quad); gl.viewport(0, 0, 30, 1); gl.disable(gl.BLEND); gl.useProgram(program);
+  gl.bindVertexArray(quad); gl.viewport(0, 0, 36, 1); gl.disable(gl.BLEND); gl.useProgram(program);
   gl.uniform4fv(gl.getUniformLocation(program, "u_speaker"), geometry);
   gl.uniform4fv(gl.getUniformLocation(program, "u_colors[0]"), [1, 0, 0, 1]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_secondary[0]"), [.91, .33, 0, 0]);
@@ -107,8 +129,8 @@ void main() {
     gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
     gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const data = new Uint8Array(120);
-    gl.readPixels(0, 0, 30, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const data = new Uint8Array(144);
+    gl.readPixels(0, 0, 36, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
     return data;
   };
   const start = draw(0, 4), later = draw(180, 4), noVideo = draw(0, 0);
@@ -117,6 +139,8 @@ void main() {
     styles: [18, 19, 20, 21, 22, 23].map(i => start[i * 4] === 255),
     theaterScreen: [24, 25, 26].map(i => start[i * 4] === 255),
     palette: [27, 28, 29].map(i => start[i * 4] === 255),
+    trees: [30, 31, 32, 33, 34].map(i => start[i * 4] === 255),
+    aerialRoots: start[35 * 4] === 255,
     cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),
     videoScreen: start[16 * 4] === 255 && noVideo[16 * 4] === 0 && noVideo[17 * 4] === 255,
     screenBits: [start[16 * 4], start[17 * 4], noVideo[16 * 4], noVideo[17 * 4]],

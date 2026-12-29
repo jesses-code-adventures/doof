@@ -113,7 +113,9 @@ const hook = {
     const signal = rig.abort.signal;
     const canvas = el.querySelector("#world");
     document.addEventListener("pointerlockchange", () => {
-      ctx.push("lock", document.pointerLockElement === canvas ? "1" : "0");
+      const locked = document.pointerLockElement === canvas;
+      const focused = !document.hidden && document.hasFocus();
+      ctx.push("lock", locked ? "1" : focused ? "0" : "background");
     }, { signal });
     document.addEventListener("fullscreenchange", () => {
       const active = !!rig.videoEl && document.fullscreenElement === rig.videoEl;
@@ -160,12 +162,6 @@ const hook = {
       if (!rig.paused && !ev.target.closest?.("input, button, summary") &&
           ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(ev.key))
         ev.preventDefault();
-    }, { signal });
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        for (const t of rig.tracks) t.media?.pause();
-        if (rig.master) smooth(rig.master.gain, 0, rig.audio.currentTime);
-      }
     }, { signal });
     try {
       if (!canvas.getContext("webgl2", { antialias: false, depth: false, premultipliedAlpha: true }))

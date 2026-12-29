@@ -124,7 +124,7 @@ pub fn sound(s: State, mut cmds: web.Cmds<Msg>) {
     }
     cmds.port("platform", std.json.encode(SoundFrame {
         x: s.pos.x, y: EYE_HEIGHT + s.jump_height, z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
-        paused: s.paused || s.hidden, voices: move voices,
+        paused: s.paused, voices: move voices,
     }))
 }
 
@@ -361,10 +361,10 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             _ => {},
         }
     } else if kind == web.HOST_WINDOW_BLUR.to_u32() {
-        pause(mut s, mut cmds); return true
+        clear_input(mut s)
     } else if kind == web.HOST_VISIBILITY_CHANGE.to_u32() {
         s.hidden = payload == "0"
-        if s.hidden { pause(mut s, mut cmds) } else { wake(mut s, mut cmds) }
+        if s.hidden { clear_input(mut s) } else { wake(mut s, mut cmds) }
         return true
     } else if kind == web.HOST_MEDIA.to_u32() {
         s.reduced = payload == "1"
@@ -388,8 +388,8 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         } else if p.event == "lock" {
             let was_locked = s.locked
             s.locked = p.data == "1"
-            // Entering video fullscreen releases pointer lock; that must not pause the world.
-            if was_locked && !s.locked && !s.fullscreen { pause(mut s, mut cmds); return true }
+            // Only a foreground release is a pause gesture, not switching tabs or entering fullscreen.
+            if was_locked && p.data == "0" && !s.fullscreen { pause(mut s, mut cmds); return true }
         } else if p.event == "fullscreen" {
             s.fullscreen = p.data == "1"; return false
         } else if p.event == "error" {

@@ -90,6 +90,39 @@ test "looking is bounded and portrait rendering queues a GPU frame" {
     assert s.ready && !cmds.host.is_empty()
 }
 
+test "switching tabs clears input without pausing and rendering wakes on return" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false; s.locked = true
+    s.forward = true; s.turn_left = true; s.joy_active = true; s.dragging = true
+    s.joystick = Point { x: 1.0, z: 1.0 }
+    let before = s.pos
+    let cmds = web.Cmds.new<Msg>()
+    // Pointer-lock release may arrive before blur or visibilitychange.
+    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nlock\nbackground", mut cmds)
+    let _ = notify(mut s, web.HOST_WINDOW_BLUR.to_u32(), 4u32, "", mut cmds)
+    assert !s.paused && !s.locked && !s.forward && !s.turn_left
+    assert !s.joy_active && !s.dragging && s.joystick.x == 0.0 && s.joystick.z == 0.0
+    s.forward = true
+    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "0", mut cmds)
+    assert s.hidden && !s.paused && !s.forward
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
+    assert !s.raf_pending && distance(before, s.pos) == 0.0
+    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "1", mut cmds)
+    assert !s.hidden && !s.paused && s.raf_pending
+    pause(mut s, mut cmds)
+    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "0", mut cmds)
+    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "1", mut cmds)
+    assert s.paused
+}
+
+test "foreground pointer-lock release still pauses" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false; s.locked = true
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
+    assert s.paused && !s.locked
+}
+
 test "keyboard input works when the browser supplies key without a physical code" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.entered = true; s.paused = false

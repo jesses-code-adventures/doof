@@ -1,6 +1,6 @@
-# Somewhere, after dark
+# doof
 
-A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: varied eucalyptus canopies, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
+A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: eucalypts, banksias, she-oaks, paperbarks and Moreton Bay figs with aerial roots, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
 
 ## Run
 
@@ -24,7 +24,7 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 - **Stage video:** within 30 m of a video stage, press **F** for fullscreen; **F** or **Escape** returns to the world.
 - **Touch:** left thumb pad to walk, drag the world with the other thumb to look.
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
-- Pause stops playback without resetting tracks. Hiding the tab also pauses it; resume explicitly.
+- Pause stops playback without resetting tracks. Switching tabs or windows keeps audio playing; movement controls clear and hidden-tab rendering sleeps.
 - The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting.
 - Reduced-motion preferences freeze tree sway and drifting motes and slow cloud drift; lighting stays **Reactive by default** regardless of the motion setting.
 - The pause menu's **Lighting** setting switches between **Reactive** (default) and **Gentle**. Gentle slows the response and keeps beams stationary for anyone who prefers it.
@@ -72,7 +72,36 @@ To create a song-specific design, register a name/ID in `style_id()` in `app/wor
 - `https://…`: streamed directly by the browser, including S3/CDN and signed URLs. HTTPS sources are not downloaded by the build.
 - Cross-origin sources need CORS allowing the site's origin (`GET` / `HEAD`, and byte ranges for seeking). Signed URLs must remain valid for the listening session. The static config is public: never put AWS credentials in it.
 
-The supplied media are configured already. Source audio/video and generated builds are ignored by Git; deploy `dist/`, and keep your media backed up separately. Only use music you have permission to publish.
+The supplied media are configured already. Source audio/video and generated builds are ignored by Git; keep your media backed up separately. Only use music you have permission to publish.
+
+## Deploy to AWS
+
+Production: **https://doof.soundsystems.dev**. Dedicated private S3 bucket behind CloudFront; no app server. Infrastructure and non-secret outputs live in `infra/`. GitHub Actions tests, builds and deploys pushes to `main` (or a manual workflow run on `main`). GitHub uses a repository/branch-scoped AWS OIDC role, not stored AWS keys; it can publish site files but cannot replace media, delete objects or change infrastructure.
+
+One-time setup (also safe to rerun when infrastructure changes):
+
+```sh
+AWS_PROFILE=sound-systems make bootstrap
+```
+
+This creates the `doof-certificate` stack in `us-east-1` and the `doof` stack in `ap-southeast-2`: bucket, CloudFront/OAC, HTTPS certificate, DNS and deploy role. It uses the account's existing GitHub OIDC provider. Commit the generated `infra/config.json`; it contains no credentials. The bucket is retained if the stack is deleted.
+
+To publish or replace songs/videos:
+
+1. Keep originals in the ignored `audio/` directory (or under `public/` for other relative media paths).
+2. Set new entries' `file` / `video` paths in `public/album.json`, or replace a previously uploaded file at its original local path.
+3. Run:
+
+```sh
+python3 scripts/deploy.py media --dry-run  # preview URL changes; no AWS calls
+make media                              # defaults to AWS_PROFILE=sound-systems
+```
+
+`make media` uploads configured audio/video to `media/<sha256>/<original-path>` and updates `public/album.json` only after every upload succeeds. Commit those URLs, not the files. Unchanged files keep their URLs; each changed file gets a new one. URLs retain the original local path, so subsequent uploads can find replacements. A fresh clone without local media keeps the uploaded URLs and builds without downloading songs. Other HTTPS media URLs are preserved.
+
+To deploy locally, run `make deploy`; otherwise push the changes to `main`. `make test` runs Blood, platform, GPU and Python checks. The workflow pins Blood 0.0.25, verifies its archive checksum, and builds on Linux.
+
+Media and WASM/JS/CSS use independently content-hashed URLs with `Cache-Control: public, max-age=31536000, immutable`. HTML revalidates on each visit. Assets upload before HTML; old hashes are never deleted, preserving cached pages and rollback. No CloudFront invalidation is needed. Browser eviction and partial media-range caching still apply: this is not guaranteed offline storage. Old versions consume S3 storage until explicitly cleaned up.
 
 ### Song timelines and palettes
 
@@ -143,7 +172,7 @@ bun tests/gpu.test.mjs
 python3 -m unittest discover -s tests -p '*_test.py'
 ```
 
-With the local preview running, `bun tests/browser-check.mjs` checks the shader geometry, style selection after moving between stages, video/fullscreen, audio, and touch controls in headless Chrome on macOS. It requires Bun and Google Chrome; screenshots are written to `target/`.
+With the local preview running, `bun tests/browser-check.mjs` checks the shader geometry, style selection after moving between stages, video/fullscreen, audio, and touch controls in headless Chrome on macOS. Set `DOOF_URL=https://doof.soundsystems.dev` to test production instead. It requires Bun and Google Chrome; screenshots are written to `target/`.
 
 ## Current limits
 

@@ -269,7 +269,13 @@ pub fn vegetation_clear(p: Point, stages: [Stage], paths: [Trail]) -> bool {
 }
 
 pub fn tree_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
-    hash(cx + 71.0, cz) >= 0.14 && vegetation_clear(tree_point(cx, cz), stages, paths)
+    let p = tree_point(cx, cz)
+    if hash(cx + 71.0, cz) < 0.14 || !vegetation_clear(p, stages, paths) { return false }
+    if vegetation_byte(cx + 7.0, cz + 7.0) >= 204u8 {
+        // Keep the roots clear of the stage directory's arrival points.
+        for stage in stages { if distance(p, stage.center) < 12.0 * stage.scale + 2.7 { return false } }
+    }
+    true
 }
 
 pub fn shrub_point(cx: f32, cz: f32) -> Point {
@@ -298,7 +304,9 @@ pub fn walkable(p: Point, stages: [Stage], paths: [Trail]) -> bool {
     for x in -1i32..=1i32 {
         for z in -1i32..=1i32 {
             let t = tree_point(cx + x.to_f32(), cz + z.to_f32())
-            if distance(p, t) < 0.85 && tree_exists(cx + x.to_f32(), cz + z.to_f32(), stages, paths) { return false }
+            // Figs need room for their aerial roots, still inside the 2.7 m trail setback.
+            let radius = if vegetation_byte(cx + x.to_f32() + 7.0, cz + z.to_f32() + 7.0) >= 204u8 { 2.65 } else { 0.85 }
+            if distance(p, t) < radius && tree_exists(cx + x.to_f32(), cz + z.to_f32(), stages, paths) { return false }
         }
     }
     true

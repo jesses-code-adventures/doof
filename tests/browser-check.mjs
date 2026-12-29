@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderProbe } from "./render-probe.mjs";
+const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const profile = await mkdtemp(join(tmpdir(), "bush-browser-"));
 const child = Bun.spawn([
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -72,7 +73,7 @@ try {
   ` });
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await send("Page.navigate", { url: "http://localhost:4173" });
+  await send("Page.navigate", { url: baseURL });
   await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
   const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
@@ -81,6 +82,8 @@ try {
   assert.ok(renderChecks.styles.every(Boolean));
   assert.ok(renderChecks.theaterScreen.every(Boolean));
   assert.ok(renderChecks.palette.every(Boolean));
+  assert.ok(renderChecks.trees.every(Boolean), "all five native tree variants must have bark, foliage, and bounded geometry");
+  assert.ok(renderChecks.aerialRoots, "the fig's aerial roots must extend continuously from the ground to its limbs");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
   assert.equal(renderChecks.glError, 0);
@@ -205,6 +208,22 @@ try {
   await escape();
   await wait("!document.fullscreenElement && !document.querySelector('#pause-menu').open && !__frames.at(-1).paused");
   console.log("video screen fullscreen", await evaluate("({video:document.querySelector('.video-screen[data-active]').currentTime,full:!!document.fullscreenElement,paused:__frames.at(-1).paused})"));
+  await send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  const backgroundTimes = await evaluate("__media.map(m=>m.currentTime)");
+  const otherTab = await send("Target.createTarget", { url: "about:blank" });
+  try {
+    await wait("document.hidden");
+    await evaluate("new Promise(r=>setTimeout(r,500))");
+    assert.ok(await evaluate("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused) && __contexts[0].state==='running'"),
+      "switching tabs must keep the existing mix and all stage media playing");
+    assert.ok(await evaluate(`__media.every((m,i)=>m.currentTime>${JSON.stringify(backgroundTimes)}[i])`),
+      "media clocks must advance while the tab is hidden");
+  } finally {
+    await send("Target.closeTarget", { targetId: otherTab.targetId });
+    await send("Page.bringToFront");
+  }
+  await wait("!document.hidden && !document.querySelector('#pause-menu').open && !__frames.at(-1).paused");
+  console.log("Background playback passed: audio/video continue across a real tab switch.");
   if (await evaluate("!!document.pointerLockElement")) await escape();
   else await click(".quiet-button");
   await wait("document.querySelector('#pause-menu').open");
@@ -222,7 +241,7 @@ try {
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/mobile.png", Buffer.from(image.data, "base64"));
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
-  await send("Page.navigate", { url: "http://localhost:4173" });
+  await send("Page.navigate", { url: baseURL });
   await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false && document.querySelector('#joystick')");
