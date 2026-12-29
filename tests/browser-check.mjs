@@ -64,6 +64,8 @@ try {
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[];
+    // A stale preference from the removed setting must not freeze the crowd.
+    try { localStorage.setItem("bush-crowd-motion", "0"); } catch {}
     const locations=new WeakMap(), getLocation=WebGL2RenderingContext.prototype.getUniformLocation, upload=WebGL2RenderingContext.prototype.uniform4fv;
     WebGL2RenderingContext.prototype.getUniformLocation=function(p,n){const l=getLocation.call(this,p,n);if(l)locations.set(l,n);return l};
     WebGL2RenderingContext.prototype.uniform4fv=function(l,v,...rest){if(locations.get(l)==="u_music[0]"){__lightSamples.push(Array.from(v));if(__lightSamples.length>100)__lightSamples.shift()}return upload.call(this,l,v,...rest)};
@@ -86,7 +88,7 @@ try {
   assert.ok(renderChecks.aerialRoots, "the fig's aerial roots must extend continuously from the ground to its limbs");
   assert.ok(renderChecks.bareTreeRatio, "roughly one in five seed values must produce a bare tree, across all species");
   assert.ok(renderChecks.bareTrees.every(Boolean), "bare trees must have forked branches, open crowns, and bounded geometry");
-  assert.ok(renderChecks.crowdPoses.every(Boolean), "seated, swaying, and dancing people must have distinct poses");
+  assert.ok(renderChecks.crowdPoses.every(Boolean), "all crowd modes, including seated people, must visibly animate");
   assert.ok(renderChecks.doofstick && renderChecks.dragonStaff && renderChecks.poi, "doofsticks, rotating dragon staffs, and poi must render");
   assert.ok(renderChecks.crowdLayout, "crowd placement and masks must agree with Blood and leave the centre aisle clear");
   assert.ok(renderChecks.videoScreen);
@@ -102,8 +104,8 @@ try {
   console.log("lighting by default", await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return {strength:gl.getUniform(p,gl.getUniformLocation(p,'u_reactive')),motion:gl.getUniform(p,gl.getUniformLocation(p,'u_motion')),bands:__lightSamples.at(-1)}})()"));
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()"));
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_cloudTime'))>0 && gl.getUniform(p,gl.getUniformLocation(p,'u_time'))===0})()"));
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]===0})()"),
-    "reduced motion must freeze crowd and prop animation");
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]>0})()"),
+    "crowds must animate by default even when the OS requests reduced motion");
   const clip = { x: 500, y: 520, width: 440, height: 180, scale: 1 };
   const lightA = await send("Page.captureScreenshot", { format: "png", clip });
   await evaluate("new Promise(r=>setTimeout(r,700))");
@@ -117,8 +119,23 @@ try {
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return matchMedia('(prefers-reduced-motion: reduce)').matches && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===0})()"));
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return Array.from(gl.getUniform(p,gl.getUniformLocation(p,'u_rhythm[0]'))).slice(0,3).every(v=>v===0)})()"));
   await click("#pause-menu > button.setting:nth-of-type(2)");
+  assert.equal(await evaluate("document.querySelector('#crowd-motion')"), null,
+    "crowds must not have a motion setting");
   await click("#resume");
   await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+  const crowdPhase = () => evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]})()");
+  const startPhase = await crowdPhase();
+  await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]>${startPhase + 0.4}})()`);
+  assert.equal(await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches"), true,
+    "default crowd animation must not change the system preference");
+  await click(".quiet-button");
+  await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
+  const pausedPhase = await crowdPhase();
+  await evaluate("new Promise(r=>setTimeout(r,300))");
+  assert.equal(await crowdPhase(), pausedPhase, "pausing must freeze the crowd clock");
+  await click("#resume");
+  await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+  console.log("Crowd motion passed: always animated despite OS Reduce Motion or stale preferences, seated idle movement, pause and resume.");
   const seekAlways = async (beat, expectedColor, expectedCrowd) => {
     await click(".quiet-button");
     await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
@@ -251,10 +268,14 @@ try {
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/mobile.png", Buffer.from(image.data, "base64"));
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Page.navigate", { url: baseURL });
   await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false && document.querySelector('#joystick')");
+  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]>0})()");
+  assert.equal(await evaluate("document.querySelector('#crowd-motion')"), null,
+    "reloading must not reintroduce a crowd motion setting");
   const joy = await evaluate("(() => {const r=document.querySelector('#joystick').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1};})()");
   const look = { x: 290, y: 400, id: 2 };
   await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [joy] });

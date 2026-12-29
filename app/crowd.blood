@@ -2,6 +2,12 @@ namespace bush
 
 pub const CROWD_SIZE: u64 = 26u64
 
+pub fn crowd_phase(s: State, song: Song) -> f32 {
+    let bpm = match song.timeline { .Some(t) => t.bpm, .None => 120.0 }
+    // People still move when a stage is silent or its media is buffering.
+    s.crowd_time * bpm / 60.0
+}
+
 pub fn crowd_id(crowd: str) -> Option<f32> {
     match crowd {
         "seated" => .Some(0.0),

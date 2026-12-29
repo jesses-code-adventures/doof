@@ -127,10 +127,14 @@ void main() {
     } else if(i==42) {
         vec2 head=personShape(vec3(0,1.1,-.04),.2,0.,0.,0);
         pass=head.x<0. && head.y>=12. && head.y<13. &&
-             personShape(vec3(0,1.75,-.04),.2,0.,0.,0).x>.1;
+             personShape(vec3(0,1.75,-.04),.2,0.,0.,0).x>.1 &&
+             abs(personShape(vec3(.13,1.1,-.04),.2,0.,0.,0).x-
+                 personShape(vec3(.13,1.1,-.04),.2,0.,1.,0).x)>.02;
     } else if(i==43) {
         vec2 head=personShape(vec3(0,1.63,-.04),.2,1.,0.,0);
-        pass=head.x<0. && head.y>=12. && head.y<13.;
+        pass=head.x<0. && head.y>=12. && head.y<13. &&
+             abs(personShape(vec3(.1,1.63,-.04),.2,1.,0.,0).x-
+                 personShape(vec3(.1,1.63,-.04),.2,1.,.5,0).x)>.02;
     } else if(i==44) {
         vec2 head=personShape(vec3(-.14,1.79,-.04),.2,2.,0.,0);
         pass=head.x<0. && head.y>=12. && head.y<13. &&

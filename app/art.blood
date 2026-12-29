@@ -60,9 +60,8 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         let motion = if gentle_lights(s) { 0.0 } else { 1.0 }
         rhythm.push(cue.pulse * motion); rhythm.push(cue.side * motion)
         rhythm.push(cue.sweep * motion); rhythm.push(cue.energy)
-        let bpm = match s.album.songs[i].timeline { .Some(t) => t.bpm, .None => 120.0 }
         crowds.push(cue.crowd)
-        crowds.push(if s.reduced { 0.0 } else { s.clocks[i].seconds * bpm / 60.0 })
+        crowds.push(crowd_phase(s, s.album.songs[i]))
         crowds.push(s.crowds[i].mask0.to_f32()); crowds.push(s.crowds[i].mask1.to_f32())
     }
     g.uniform_1i("u_stageCount", count.to_i32())
@@ -315,11 +314,12 @@ bool crowdPresent(vec4 crowd,int person) {
 vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
     if(role>0) mode=1.;
     float beat=phase*2.*PI, wave=sin(beat+seed*19.);
-    float sway=mode<.5?0.:(mode<1.5?.07:.16)*wave;
+    float idle=sin(beat*.23+seed*13.);
+    float sway=mode<.5?.045*idle:(mode<1.5?.07:.16)*wave;
     float bounce=mode>1.5?.09*(1.+sin(beat*2.+seed*11.)):0.;
     vec3 hip=vec3(sway,mode<.5?.34:.88+bounce,0);
-    vec3 chest=hip+vec3(sway*.5,.43,-.03);
-    vec3 head=chest+vec3(0,.32,-.01);
+    vec3 chest=hip+vec3(sway*.5,.43+.012*sin(beat*.19+seed*7.),-.03+.018*idle);
+    vec3 head=chest+vec3(.018*cos(beat*.13+seed*13.),.32+.012*idle,-.01);
     float cloth=11.+seed*.8, skin=12.+seed*.8, glow=13.+seed*.8;
     vec2 hit=vec2(capsule(p,hip,chest,.205),cloth);
     hit=pick(hit,vec2(ellipsoid(p-head,vec3(.17,.205,.165)),skin));
@@ -333,6 +333,10 @@ vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
         vec3 shoulder=chest+vec3(s*.22,-.03,0);
         vec3 elbow=mode<.5?vec3(s*.39,.54,-.26):chest+vec3(s*.36,-.22,-.04);
         vec3 hand=mode<.5?knee+vec3(0,.09,-.02):chest+vec3(s*.42,-.1,-.25);
+        if(mode<.5) {
+            elbow+=vec3(0,.02*idle,0);
+            hand+=vec3(s*.015*idle,.025*idle,0);
+        }
         if(mode>1.5) {
             elbow=chest+vec3(s*(.35+.08*wave),.1,-.02);
             hand=chest+vec3(s*(.4+.12*wave),.35+.18*sin(beat+s+seed*9.),-.15);

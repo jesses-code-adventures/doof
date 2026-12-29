@@ -1,5 +1,22 @@
 namespace bush
 
+test "crowds always animate without media or a motion opt-in, respecting pause and resume" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"Silent","timeline":{"bpm":90}}]}"#)
+    let song = s.album.songs[0]
+    let cmds = web.Cmds.new<Msg>()
+    s.entered = true; s.paused = false; s.reduced = true
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
+    assert s.crowd_time == 0.05 && s.clocks[0].seconds == 0.0
+    let phase = crowd_phase(s, song)
+    assert phase > 0.074 && phase < 0.076 && s.time == 0.0
+    pause(mut s, mut cmds)
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
+    assert crowd_phase(s, song) == phase
+    s.paused = false
+    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1100,50", mut cmds)
+    assert crowd_phase(s, song) > phase && s.crowd_time == 0.1
+}
+
 test "crowd types validate at song and section level and preserve legacy defaults" {
     let legacy = parse_album(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)?
     assert legacy.songs[0].crowd == "swaying"
