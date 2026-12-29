@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "console": {
+      "name": "OpenCode Console CI",
+      "canonical": "openai",
+      "env": ["OPENCODE_API_KEY"],
+      "package": "@opencode/ai/providers/openai/responses",
+      "settings": {
+        "baseURL": "https://opencode.ai/inference/openai/v1"
+      },
+      "models": {
+        "gpt-6.1-sol": {}
+      }
+    }
+  }
+}

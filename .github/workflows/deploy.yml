@@ -28,15 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld
-          curl --fail --location --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz \
-            --output "$RUNNER_TEMP/blood.tar.gz"
-          printf '%s  %s\n' \
-            0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84 \
-            "$RUNNER_TEMP/blood.tar.gz" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/blood"
-          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          bash scripts/install-blood.sh
       - name: Test and build
         run: |
           blood --version

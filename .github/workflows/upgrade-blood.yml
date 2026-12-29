@@ -1,0 +1,141 @@
+name: Blood upgrades
+
+on:
+  # Check once per three UTC days; the small gate handles month boundaries.
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-upgrades
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+      plan: ${{ steps.check.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-blood-upgrades.py
+
+  upgrade:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Prepare target toolchain
+        env:
+          PLAN: ${{ needs.check.outputs.plan }}
+        run: |
+          mkdir -p target
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads(os.environ["PLAN"])
+          Path("target/blood-upgrade.json").write_text(json.dumps(plan, indent=2))
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"BLOOD_VERSION={plan['blood_version']}\nBLOOD_SHA256={plan['blood_sha256']}\n")
+          PY
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+      - name: Install target Blood and pinned OpenCode
+        run: |
+          bash scripts/install-blood.sh "$BLOOD_VERSION" "$BLOOD_SHA256"
+          npm install --global @opencode/cli@2.7.0
+      - name: Upgrade with OpenCode Console
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -n "$OPENCODE_API_KEY" || { echo "Set the OPENCODE_API_KEY repository secret first." >&2; exit 1; }
+          opencode run --standalone --auto --model console/gpt-6.1-sol \
+            "$(cat .github/prompts/upgrade-blood.md)"
+      - name: Validate target versions and tests
+        env:
+          PLAN: ${{ needs.check.outputs.plan }}
+        run: |
+          git add -A
+          python3 scripts/check-upgrade-patch.py
+          blood --frozen pkg fetch
+          make test release
+          git add -A
+          python3 scripts/check-upgrade-patch.py
+          git diff --cached --binary > target/upgrade.patch
+          test -s target/upgrade-notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: blood-upgrade-patch
+          path: |
+            target/upgrade.patch
+            target/upgrade-notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+  pull-request:
+    needs: [check, upgrade]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: blood-upgrade-patch
+          path: target/upgrade-artifact/
+      - name: Open upgrade PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.check.outputs.plan }}
+        run: |
+          branch=$(python3 -c 'import json,os; print(json.loads(os.environ["PLAN"])["branch"])')
+          git show HEAD:scripts/check-upgrade-patch.py > "$RUNNER_TEMP/check-upgrade-patch.py"
+          git switch -c "$branch"
+          git apply --index target/upgrade-artifact/upgrade.patch
+          # Validate using the trusted base script, never execute patched code here.
+          python3 "$RUNNER_TEMP/check-upgrade-patch.py"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Upgrade Blood and blood-web"
+          # The write token is only available in this job, after the AI job has ended.
+          gh auth setup-git
+          # shortcut: failed PR creation leaves its branch; add recovery if publication failures recur.
+          git push origin "HEAD:$branch"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads(os.environ["PLAN"])
+          notes = Path("target/upgrade-artifact/upgrade-notes.md").read_text()
+          Path("target/pr-body.md").write_text(
+              f"Blood: {plan['previous_blood']} → {plan['blood_version']}\n\n"
+              f"blood-web: {plan['previous_blood_web']} → {plan['blood_web_commit']}\n\n"
+              "Generated by OpenCode Console. `make test release` passed on Linux.\n"
+              "Review before merging; this workflow does not merge or deploy.\n\n" + notes)
+          PY
+          gh pr create --base main --head "$branch" \
+            --title "Upgrade Blood and blood-web" --body-file target/pr-body.md

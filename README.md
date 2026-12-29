@@ -119,6 +119,32 @@ To deploy locally, run `make deploy`; otherwise push the changes to `main`. `mak
 
 Media and WASM/JS/CSS use independently content-hashed URLs with `Cache-Control: public, max-age=31536000, immutable`. HTML revalidates on each visit. Assets upload before HTML; old hashes are never deleted, preserving cached pages and rollback. No CloudFront invalidation is needed. Browser eviction and partial media-range caching still apply: this is not guaranteed offline storage. Old versions consume S3 storage until explicitly cleaned up.
 
+### Automated Blood upgrades
+
+`.github/workflows/upgrade-blood.yml` checks every **three UTC days**, or manually through **Actions → Blood upgrades → Run workflow** on `main`. GitHub cron wakes a tiny gate daily; epoch-day gating keeps the actual checks three days apart across month boundaries. GitHub can delay scheduled jobs and disables public-repository schedules after 60 days without repository activity.
+
+- Blood follows the latest stable GitHub release, never a downgrade or prerelease.
+- blood-web has no releases/tags, so it follows its default branch's latest commit.
+- No update means no OpenCode call. An open upgrade PR also skips the agent. Closed PRs aren't recreated for the same exact targets.
+- OpenCode V2 uses **GPT-6.1 Sol through OpenCode Console** to update pins, regenerate the lockfile, and fix compatibility issues, preserving the custom media/runtime behavior.
+- `make test release` must pass before a separate publishing job pushes a new upgrade branch and opens a PR. It never force-pushes, approves, merges or deploys.
+- The agent has only a read-only GitHub token and no AWS credentials/OIDC permission. The write-enabled publishing job never runs generated code and rejects changes to infrastructure, workflows, album metadata, OpenCode config, or the updater itself.
+
+One-time model setup:
+
+1. In [OpenCode Console](https://opencode.ai/console), create a service-account API key with **Models only** access, credits and a small monthly spending budget.
+2. Save it in this repository's **Actions secrets** as `OPENCODE_API_KEY`, or run this in your own terminal and paste the key at its secure prompt:
+
+   ```sh
+   gh secret set OPENCODE_API_KEY --repo jesses-code-adventures/doof
+   ```
+
+GitHub's **Allow GitHub Actions to create and approve pull requests** setting must be enabled; the workflow itself never approves PRs. Default workflow-token permissions can remain read-only. PRs opened with `GITHUB_TOKEN` do not start other PR-triggered workflows; the updater runs its checks before publication, and your eventual manual merge triggers the normal deployment.
+
+If branch publication succeeds but PR creation fails, open the PR manually from that branch or remove the generated branch before retrying. The workflow deliberately never force-pushes over an existing branch.
+
+The regular deployment and upgrade workflows share `scripts/install-blood.sh`. `workspace.blood` is the compiler-version source of truth; `scripts/blood-linux-x86_64.sha256` pins the official Linux archive checksum. OpenCode itself is pinned to 2.7.0 in the upgrade workflow. The AI call is only made after a real update is detected and requires the API secret; media files are never needed by the updater.
+
 ### Song timelines and palettes
 
 `base_color` is optional at song level and can be overridden by a section. Use a six-digit hexadecimal colour (`#RRGGBB`, case-insensitive). It anchors a three-colour palette: the base, an automatically derived neighbouring hue, and a complementary accent. Washes, beams and halos use different parts of the palette; the stage is not monochrome. This never tints the video itself.
