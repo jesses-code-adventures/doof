@@ -2,7 +2,7 @@
 
 A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: eucalypts, banksias, she-oaks, paperbarks and Moreton Bay figs with aerial roots, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
 
-Roughly one in five trees is a bare, branching snag, scattered deterministically across the species. These suggest dead or stressed trees, not seasonal leaf drop: most of the living trees here are evergreen. Figs retain their aerial roots even when bare.
+About one in five trees is a bare, branching snag, scattered deterministically across the species. These suggest dead or stressed trees, not seasonal leaf drop: most of the living trees here are evergreen. Figs retain their aerial roots even when bare.
 
 ## Run
 
