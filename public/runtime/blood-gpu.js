@@ -281,11 +281,12 @@ export function applyGpu(canvas, bytes, onContextEvent) {
             entry = { tex, w: 0, h: 0, videoTime: -1 };
             st.textures.set(id, entry);
           }
-          const vid = document.querySelector("#video-screen");
-          if (vid && vid.readyState >= 2 && vid.videoWidth > 0 && vid.currentTime !== entry.videoTime) {
+          const vid = document.querySelector(".video-screen[data-active]");
+          if (vid && vid.readyState >= 2 && vid.videoWidth > 0 && (vid !== entry.video || vid.currentTime !== entry.videoTime)) {
             gl.bindTexture(gl.TEXTURE_2D, entry.tex);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid);
             entry.videoTime = vid.currentTime;
+            entry.video = vid;
             entry.w = vid.videoWidth; entry.h = vid.videoHeight;
           }
         } finally {

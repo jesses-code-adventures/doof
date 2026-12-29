@@ -30,7 +30,7 @@ class Context {
   }
   createGain() { return node({ gain: param() }); }
   createDynamicsCompressor() { return node({ threshold: param(), knee: param(), ratio: param() }); }
-  createMediaElementSource() { return node(); }
+  createMediaElementSource(media) { (this.sources ??= []).push(media); return node(); }
   createBiquadFilter() { const n = node({ frequency: param(), Q: param() }); this.filters.push(n); return n; }
   createPanner() { const n = node(position()); this.panners.push(n); return n; }
   createAnalyser() {
@@ -48,6 +48,7 @@ globalThis.Audio = class extends EventTarget {
   play() { this.playing = true; return Promise.resolve(); }
   pause() { this.playing = false; }
   load() {}
+  setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
 };
 globalThis.window = new EventTarget();
@@ -68,20 +69,22 @@ video.dataset = {};
 let fullscreenRequests = 0;
 video.requestFullscreen = () => { fullscreenRequests++; document.fullscreenElement = video; return Promise.resolve(); };
 document.exitFullscreen = () => { document.fullscreenElement = null; return Promise.resolve(); };
-el.querySelector = (q) => q === "#world" ? canvas : q === "#video-screen" ? video : menu;
+el.querySelector = (q) => q === "#world" ? canvas : q === "#stage-video-0" ? video : menu;
 const messages = [];
 hook.mounted(el, { push: (...args) => messages.push(args) });
 const send = (value) => hook.onPort(el, JSON.stringify(value));
 send({ kind: "configure", stages: [
-  { title: "Local", file: "audio/always there.mp3", x: 0, z: 0 },
+  { title: "Local", file: "audio/always there.mp3", video: "audio/video.mp4", x: 0, z: 0 },
   { title: "Remote", file: "https://bucket.s3.amazonaws.com/song.mp3?token=x", x: 72, z: 0 },
   { title: "Silent", file: "", x: 0, z: -72 },
 ] });
-assert.equal(medias.length, 3);
-assert.equal(medias[1].crossOrigin, "anonymous");
-assert.ok(medias[1].src.endsWith("always%20there.mp3"));
+assert.equal(medias.length, 2, "a video stage must not create a second audio player");
+assert.equal(video.crossOrigin, "anonymous");
+assert.ok(video.src.endsWith("audio/video.mp4"), "video replaces the MP3 source");
 send({ kind: "start" });
-assert.ok(medias.slice(1).every((m) => m.playing && m.loop));
+assert.ok(medias.every((m) => m.playing && m.loop));
+assert.deepEqual(audioContext.sources, [video, medias[1]], "the video soundtrack uses the spatial audio graph");
+assert.ok(!video.muted, "video must supply audible sound through the mixer");
 assert.equal(audioContext.panners[0].panningModel, "equalpower");
 assert.equal(audioContext.panners[0].rolloffFactor, 0);
 const frame = {
@@ -100,12 +103,20 @@ assert.ok(meters[0] > meters[3], "stages must not share another track's lighting
 assert.deepEqual(meters.slice(6), [0, 0, 0]);
 send({ ...frame, paused: true });
 assert.ok(menu.open);
-assert.ok(medias.slice(1).every((m) => !m.playing && m.currentTime === 42));
+assert.ok(medias.every((m) => !m.playing && m.currentTime === 42));
 send({ kind: "start" });
 send(frame);
-assert.ok(!menu.open && medias.slice(1).every((m) => m.playing && m.currentTime === 42));
-send({ kind: "video", visible: true, src: "audio/video.mp4" });
+assert.ok(!menu.open && medias.every((m) => m.playing && m.currentTime === 42));
+send({ kind: "video", visible: true, stage: 0 });
 assert.ok(video.playing && video.src.endsWith("audio/video.mp4"));
+assert.equal(video["data-active"], "");
+assert.equal(video.currentTime, 42, "approaching displays the already-playing source");
+send({ kind: "video", visible: false });
+assert.ok(video.playing, "walking away must not pause the stage soundtrack");
+assert.equal(video["data-active"], undefined);
+video.currentTime = 90;
+send({ kind: "video", visible: true, stage: 0 });
+assert.equal(video.currentTime, 90, "returning never restarts or seeks the shared player");
 const pressF = (repeat = false) => {
   const event = new Event("keydown", { cancelable: true });
   Object.assign(event, { code: "KeyF", key: "f", repeat });
@@ -120,9 +131,15 @@ assert.equal(fullscreenRequests, 1, "holding F must not toggle repeatedly");
 pressF();
 assert.equal(document.fullscreenElement, null);
 send({ kind: "video", visible: false });
-assert.ok(!video.playing);
+assert.ok(video.playing, "hiding the screen must keep the music playing");
 pressF();
 assert.equal(fullscreenRequests, 1, "F does nothing away from a video stage");
+send({ kind: "video", visible: true, stage: 0 });
+video.requestFullscreen = () => Promise.reject(new Error("denied"));
+pressF();
+await Promise.resolve();
+assert.deepEqual(messages.at(-1), ["fullscreen", "0"], "denied fullscreen must not leave the world frozen");
+send({ kind: "video", visible: false });
 const escape = new Event("keydown", { cancelable: true });
 Object.defineProperty(escape, "code", { value: "" });
 Object.defineProperty(escape, "key", { value: "Escape" });

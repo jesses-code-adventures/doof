@@ -45,9 +45,9 @@ Edit **`public/album.json`**, then rebuild:
 }
 ```
 
-Each entry creates a stage, not a playlist item. There is no fixed song-count limit. Clearings branch out irregularly, with varied stage orientations, canopy sizes, and bent lantern trails. Connected stages are 72 metres apart; no other stage is closer. Adding entries preserves existing stage positions. An empty songs array gives an empty bush; an empty `file` creates a silent stage.
+Each entry creates a stage, not a playlist item. There is no fixed song-count limit. Clearings branch out irregularly, with varied stage orientations, canopy sizes, and bent lantern trails. Connected stages are 72 metres apart; no other stage is closer. Adding entries preserves existing stage positions. An empty songs array gives an empty bush; an entry without `file` or `video` creates a silent stage.
 
-The optional `video` uses the same source rules as `file`. A nearby stage plays it on a fixed, perspective-correct screen; the video is muted and loops separately from the stage audio. Use a browser-compatible MP4 with its metadata at the start (`faststart`) for prompt streaming. Seeing is configured with the local web transcode.
+The optional `video` uses the same source rules as `file` and **replaces it as the stage's audio source**. The same video element supplies the picture and soundtrack through the spatial mixer, so playback, pauses, and loops stay synchronized without a second audio player. Videos keep playing while you explore; approaching selects which one is displayed on its stage. Supply a video with an audio track—silent videos remain silent. Use a browser-compatible MP4 with its metadata at the start (`faststart`) for prompt streaming. Seeing uses a web MP4 retaining the original video's AAC soundtrack.
 
 **Sources are ordinary URLs**, not an S3-specific API:
 

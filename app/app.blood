@@ -69,7 +69,7 @@ pub struct AudioStage { pub x: f32, pub z: f32, pub file: str, pub title: str, p
 @derive(std.Json)
 pub struct Configure { pub kind: str = "configure", pub stages: Vec<AudioStage> }
 @derive(std.Json)
-pub struct VideoCmd { pub kind: str = "video", pub visible: bool, pub src: str = "" }
+pub struct VideoCmd { pub kind: str = "video", pub visible: bool, pub stage: u64 = 0u64 }
 @derive(std.Json)
 pub struct FullscreenCmd { pub kind: str = "video-fullscreen", pub on: bool }
 @derive(Copy, std.Json)
@@ -269,8 +269,7 @@ pub fn update_screen(mut s: State, mut cmds: web.Cmds<Msg>) {
     let found: Option<u64> = if s.entered && !s.paused { find_screen_stage(s) } else { .None }
     if found != s.screen_stage {
         s.screen_stage = found
-        let src = match found { .Some(i) => s.album.songs[i].video.clone(), .None => "" }
-        cmds.port("platform", std.json.encode(VideoCmd { visible: found is .Some(_), src }))
+        cmds.port("platform", std.json.encode(VideoCmd { visible: found is .Some(_), stage: found ?? 0u64 }))
         if found is .None && s.fullscreen { set_fullscreen(mut s, false, mut cmds) }
     }
 }

@@ -105,7 +105,7 @@ function fullscreen(rig, on) {
 
 const hook = {
   mounted(el, ctx) {
-    const rig = { el, ctx, tracks: [], videoEl: el.querySelector("#video-screen"), paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
+    const rig = { el, ctx, tracks: [], videoEl: null, paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
     rigs.set(el, rig);
     if (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname === "::1") {
       ctx.push("localdev", "1");
@@ -158,7 +158,6 @@ const hook = {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         for (const t of rig.tracks) t.media?.pause();
-        rig.videoEl?.pause();
         if (rig.master) smooth(rig.master.gain, 0, rig.audio.currentTime);
       }
     }, { signal });
@@ -176,23 +175,26 @@ const hook = {
     if (!rig) return;
     const msg = JSON.parse(data);
     if (msg.kind === "configure") {
-      rig.tracks = msg.stages.map((stage) => {
-        if (!stage.file) return { ...stage, media: null };
+      rig.tracks = msg.stages.map((stage, i) => {
+        const source = stage.video || stage.file;
+        if (!source) return { ...stage, media: null };
         let url;
         try {
-          url = new URL(stage.file, document.baseURI);
+          url = new URL(source, document.baseURI);
           if (url.protocol !== "https:" && !(url.origin === location.origin && url.protocol === "http:"))
             throw new Error("unsupported protocol");
         } catch {
-          error(rig, `Invalid audio URL for “${stage.title}”. Use a local file or HTTPS URL.`);
+          error(rig, `Invalid media URL for “${stage.title}”. Use a local file or HTTPS URL.`);
           return { ...stage, media: null };
         }
-        const media = new Audio();
+        // One media element supplies both the screen and spatial audio: one clock, no drift.
+        const media = stage.video ? el.querySelector(`#stage-video-${i}`) : new Audio();
+        if (!media) { error(rig, `Missing video element for “${stage.title}”.`); return { ...stage, media: null }; }
         media.crossOrigin = "anonymous";
         media.preload = "none";
         media.loop = true;
         media.src = url.href;
-        media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, audio format, and CORS settings.`), { signal: rig.abort.signal });
+        media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, media format, and CORS settings.`), { signal: rig.abort.signal });
         return { ...stage, media };
       });
     } else if (msg.kind === "start") {
@@ -202,16 +204,14 @@ const hook = {
       play(rig);
       lock(rig);
     } else if (msg.kind === "video") {
-      const el = rig.videoEl;
-      if (!el) return;
-      rig.videoVisible = msg.visible;
-      if (msg.src && el.dataset.src !== msg.src) {
-        el.dataset.src = msg.src;
-        el.src = new URL(msg.src, document.baseURI).href;
-        el.load();
+      if (rig.videoEl) {
+        if (document.fullscreenElement === rig.videoEl) fullscreen(rig, false);
+        rig.videoEl.removeAttribute("data-active");
       }
-      if (msg.visible) el.play().catch(() => {});
-      else el.pause();
+      const track = msg.visible ? rig.tracks[msg.stage] : null;
+      rig.videoEl = track?.video ? track.media : null;
+      rig.videoVisible = !!rig.videoEl;
+      if (rig.videoEl) rig.videoEl.setAttribute("data-active", "");
     } else if (msg.kind === "video-fullscreen") {
       if (rig.videoEl?.requestFullscreen) fullscreen(rig, msg.on);
     } else if (msg.kind === "frame") {
@@ -257,7 +257,6 @@ const hook = {
     if (!rig) return;
     rig.abort.abort();
     if (document.fullscreenElement === rig.videoEl) document.exitFullscreen().catch(() => {});
-    if (rig.videoEl) { rig.videoEl.pause(); rig.videoEl.removeAttribute("src"); rig.videoEl.load(); }
     for (const t of rig.tracks) {
       if (t.media) { t.media.pause(); t.media.removeAttribute("src"); t.media.load(); }
     }

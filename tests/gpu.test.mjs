@@ -52,8 +52,13 @@ for (const time of [1, 2, 2, 3]) {
   previousTime = time;
 }
 assert.equal(uploads, 5, "tree, placeholder, and three distinct video frames");
+const otherVideo = { ...video };
+document.querySelector = () => otherVideo;
+run([...bind(0, 1), ...create(2, 0, 0), ...bind(1, 2)]);
+assert.equal(uploads, 6, "switching stages uploads the new video even at an identical timestamp");
+assert.equal(bindings.get(0), trees);
 gl.texImage2D = () => { throw new Error("upload failed"); };
-video.currentTime = 4;
+otherVideo.currentTime = 4;
 assert.throws(() => run([...bind(0, 1), ...create(2, 0, 0)]), /upload failed/);
 assert.equal(bindings.get(0), trees, "failed uploads must also preserve trees");
 console.log("GPU checks passed: video uploads preserve vegetation bindings.");
