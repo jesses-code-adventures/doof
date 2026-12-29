@@ -36,6 +36,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     let secondary: Vec<f32> = []
     let colors: Vec<f32> = []
     let rhythm: Vec<f32> = []
+    let crowds: Vec<f32> = []
     for slot in 0..count {
         let i = visible[slot]
         let stage = s.stages[i]
@@ -59,6 +60,10 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         let motion = if gentle_lights(s) { 0.0 } else { 1.0 }
         rhythm.push(cue.pulse * motion); rhythm.push(cue.side * motion)
         rhythm.push(cue.sweep * motion); rhythm.push(cue.energy)
+        let bpm = match s.album.songs[i].timeline { .Some(t) => t.bpm, .None => 120.0 }
+        crowds.push(cue.crowd)
+        crowds.push(if s.reduced { 0.0 } else { s.clocks[i].seconds * bpm / 60.0 })
+        crowds.push(s.crowds[i].mask0.to_f32()); crowds.push(s.crowds[i].mask1.to_f32())
     }
     g.uniform_1i("u_stageCount", count.to_i32())
     if count > 0u64 {
@@ -67,6 +72,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         g.uniform_4fv("u_secondary[0]", secondary)
         g.uniform_4fv("u_colors[0]", colors)
         g.uniform_4fv("u_rhythm[0]", rhythm)
+        g.uniform_4fv("u_crowds[0]", crowds)
     }
     let paths: Vec<f32> = []
     for path in s.paths {
@@ -117,6 +123,7 @@ uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount;
 uniform vec4 u_music[25], u_stages[25], u_paths[50];
 uniform vec4 u_colors[25], u_secondary[25], u_rhythm[25];
+uniform vec4 u_crowds[25];
 uniform sampler2D u_trees;
 uniform vec2 u_treeOrigin;
 
@@ -295,6 +302,115 @@ vec3 speakerLocal(vec3 a) {
     return vec3(abs(a.x)-4.8,a.y-u_speaker.x-u_speaker.y,a.z-2.1);
 }
 
+vec2 crowdPosition(float stage,int person) {
+    if(person>=24) return vec2(person==24?-9.7:9.7,5.2);
+    float col=float(person%6), row=float(person/6);
+    return vec2((col<3.?col-3.:col-2.)*2.45,6.+row*2.8)+
+        (vec2(mod(float(person)*7.+stage*3.,11.)/10.,mod(float(person)*13.+stage*5.,7.)/6.)-.5)*vec2(.6,.7);
+}
+bool crowdPresent(vec4 crowd,int person) {
+    int mask=int(person<13?crowd.z:crowd.w);
+    return (mask & (1 << (person%13)))!=0;
+}
+vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
+    if(role>0) mode=1.;
+    float beat=phase*2.*PI, wave=sin(beat+seed*19.);
+    float sway=mode<.5?0.:(mode<1.5?.07:.16)*wave;
+    float bounce=mode>1.5?.09*(1.+sin(beat*2.+seed*11.)):0.;
+    vec3 hip=vec3(sway,mode<.5?.34:.88+bounce,0);
+    vec3 chest=hip+vec3(sway*.5,.43,-.03);
+    vec3 head=chest+vec3(0,.32,-.01);
+    float cloth=11.+seed*.8, skin=12.+seed*.8, glow=13.+seed*.8;
+    vec2 hit=vec2(capsule(p,hip,chest,.205),cloth);
+    hit=pick(hit,vec2(ellipsoid(p-head,vec3(.17,.205,.165)),skin));
+    for(int side=-1;side<=1;side+=2) {
+        float s=float(side);
+        vec3 knee=mode<.5?vec3(s*.37,.15,-.33):vec3(s*.15,.44+bounce*.4,-.08-wave*.035);
+        vec3 foot=mode<.5?vec3(-s*.18,.09,-.55):vec3(s*.19,.10,-.12);
+        hit=pick(hit,vec2(capsule(p,hip+vec3(s*.11,0,0),knee,.13),cloth));
+        hit=pick(hit,vec2(capsule(p,knee,foot,.11+seed*.045),cloth));
+        hit=pick(hit,vec2(ellipsoid(p-foot,vec3(.14,.11,.22)),14.));
+        vec3 shoulder=chest+vec3(s*.22,-.03,0);
+        vec3 elbow=mode<.5?vec3(s*.39,.54,-.26):chest+vec3(s*.36,-.22,-.04);
+        vec3 hand=mode<.5?knee+vec3(0,.09,-.02):chest+vec3(s*.42,-.1,-.25);
+        if(mode>1.5) {
+            elbow=chest+vec3(s*(.35+.08*wave),.1,-.02);
+            hand=chest+vec3(s*(.4+.12*wave),.35+.18*sin(beat+s+seed*9.),-.15);
+        }
+        if(role>0) hand=vec3(s*.55,1.22,-.18);
+        hit=pick(hit,vec2(capsule(p,shoulder,elbow,.085),cloth));
+        hit=pick(hit,vec2(capsule(p,elbow,hand,.065),skin));
+        hit=pick(hit,vec2(length(p-hand)-.085,skin));
+        hit=pick(hit,vec2(length(p-(hand+vec3(0,.07,0)))-.075,glow));
+    }
+    // Giant mushroom/bucket hats, horns, goggles, and patterned flares.
+    if(seed<.65) {
+        hit=pick(hit,vec2(ellipsoid(p-head-vec3(0,.20,0),vec3(.34,.16,.29)),cloth));
+        hit=pick(hit,vec2(max(length((p-head).xz)-.39,abs(p.y-head.y-.14)-.035),cloth));
+    } else {
+        for(int side=-1;side<=1;side+=2) {
+            float s=float(side);
+            hit=pick(hit,vec2(capsule(p,head+vec3(s*.12,.12,0),head+vec3(s*.26,.43,.02),.065),cloth));
+        }
+    }
+    hit=pick(hit,vec2(capsule(p,head+vec3(-.12,.04,-.15),head+vec3(.12,.04,-.15),.055),14.));
+    if(role==0 && fract(seed*17.)<.22) {
+        hit=pick(hit,vec2(capsule(p,vec3(.55,0,.1),vec3(.55,2.85,.1),.028),cloth));
+        vec3 top=p-vec3(.55,2.95,.1);
+        hit=pick(hit,vec2(length(vec2(length(top.xy)-.25,top.z))-.055,glow));
+        hit=pick(hit,vec2(length(top-vec3(-.2,.25,0))-.10,cloth));
+        hit=pick(hit,vec2(length(top-vec3(.2,.25,0))-.10,cloth));
+    }
+    if(role==1) {
+        vec3 center=vec3(.55,1.22,-.18);
+        vec3 axis=vec3(cos(beat*.65+seed),sin(beat*.65+seed),0);
+        vec3 crossbar=vec3(-axis.y,axis.x,0);
+        hit=pick(hit,vec2(capsule(p,center-axis*.9,center+axis*.9,.032),14.));
+        for(int side=-1;side<=1;side+=2) {
+            vec3 tip=center+axis*(float(side)*.9);
+            hit=pick(hit,vec2(capsule(p,tip-crossbar*.28,tip+crossbar*.28,.045),glow));
+            hit=pick(hit,vec2(capsule(p,tip-vec3(0,0,.28),tip+vec3(0,0,.28),.045),glow));
+        }
+    } else if(role==2) {
+        for(int side=-1;side<=1;side+=2) {
+            float s=float(side), angle=beat*.7+s*1.5;
+            vec3 hand=vec3(s*.55,1.22,-.18);
+            vec3 end=hand+vec3(s*.1,cos(angle)*.68,sin(angle)*.68);
+            hit=pick(hit,vec2(capsule(p,hand,end,.016),14.));
+            hit=pick(hit,vec2(length(p-end)-.105,glow));
+        }
+    }
+    return hit;
+}
+vec2 crowdShape(vec3 a,float stage,vec4 crowd) {
+    int col=int(floor(a.x/2.45+.5)), row=int(floor((a.z-6.)/2.8+.5));
+    float nearest=1e9;
+    int person=-1;
+    vec2 center=vec2(0);
+    for(int dx=-1;dx<=1;dx++) for(int dz=-1;dz<=1;dz++) {
+        int x=col+dx, z=row+dz;
+        if(x==0 || x< -3 || x>3 || z<0 || z>3) continue;
+        int id=z*6+(x<0?x+3:x+2);
+        if(!crowdPresent(crowd,id)) continue;
+        vec2 pos=crowdPosition(stage,id);
+        float d=dot(a.xz-pos,a.xz-pos);
+        if(d<nearest) { nearest=d; person=id; center=pos; }
+    }
+    for(int id=24;id<26;id++) {
+        if(!crowdPresent(crowd,id)) continue;
+        vec2 pos=crowdPosition(stage,id);
+        float d=dot(a.xz-pos,a.xz-pos);
+        if(d<nearest) { nearest=d; person=id; center=pos; }
+    }
+    if(person<0) return vec2(10000,11);
+    vec3 p=a-vec3(center.x,0,center.y);
+    if(length(p.xz)>1.7 || p.y>3.7) return vec2(max(length(p.xz)-1.4,p.y-3.4),11);
+    vec2 facing=normalize(vec2(center.y,-center.x));
+    p.xz=mat2(facing.x,-facing.y,facing.y,facing.x)*p.xz;
+    float seed=hash(vec2(stage+73.,float(person)+29.));
+    return personShape(p,seed,crowd.x,crowd.y,person<24?0:person-23);
+}
+
 vec3 lampPosition(vec3 a,float id) {
     float side=a.x<0.?-1.:1.;
     vec2 seed=vec2(id,side*19.3);
@@ -395,6 +511,15 @@ vec2 scene(vec3 p) {
         shape.x*=u_stages[int(c.z)].w;
         hit=pick(hit,shape);
     }
+    // shortcut: crowd geometry is local to 55 m; extend after profiling on phones.
+    if(c.z>=0. && p.y<4.5 && distance(p.xz,u_eye.xz)<55.) {
+        vec3 a=stageLocal(p,c.z);
+        if(abs(a.x)<13. && a.z>3. && a.z<17.) {
+            vec2 people=crowdShape(a,stageId(c.z),u_crowds[int(c.z)]);
+            people.x*=u_stages[int(c.z)].w;
+            hit=pick(hit,people);
+        }
+    }
     vec4 path=trailAt(p.xz);
     if(path.w>=0. && abs(path.y)<3.5 && path.x>=0. && path.x<=path.z) {
         float span=13.+hash(vec2(path.w,17.))*5.;
@@ -436,7 +561,15 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
     vec3 a=c.z>=0.?stageLocal(p,c.z):p;
     float id=stageId(c.z);
     vec3 color=vec3(.115,.13,.115);
-    if(mat<1.5) {
+    if(mat>=11.) {
+        float seed=fract(mat)*1.25;
+        if(mat<12.) {
+            float pattern=step(.25,sin(a.y*28.+a.x*11.)*cos(a.z*19.));
+            color=mix(palette(seed*12.),palette(seed*12.+2.7),pattern*.85);
+        } else if(mat<13.) color=mix(vec3(.19,.095,.055),vec3(.76,.52,.33),seed);
+        else if(mat<14.) color=palette(seed*12.+1.);
+        else color=vec3(.025,.018,.04);
+    } else if(mat<1.5) {
         float earth=noise(p.xz*1.3);
         color=mix(vec3(.06,.075,.05),vec3(.21,.19,.12),earth);
         float path=pathDistance(trailAt(p.xz));
@@ -489,17 +622,18 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
         illumination+=vec3(1.,.46,.16)*max(dot(n,normalize(-l)),.15)*3./(1.+dot(l,l)*.5);
         illumination+=tint*(.3+m.x*6.)*exp(-length(a.xz)*.065)*exp(-p.y*.12);
     }
-    if(mat>9.5) {
+    if(mat>=13. && mat<14.) return color*2.;
+    if(mat>9.5 && mat<10.5) {
         // Undo the final gamma curve so the projected video keeps its own colours.
         vec2 videoUV=screenUV(a,u_videoAspect);
         if(any(lessThan(videoUV,vec2(0))) || any(greaterThan(videoUV,vec2(1)))) return vec3(0);
         return pow(texture(u_video,videoUV).rgb,vec3(1.28))*.95;
     }
-    if(mat>8.5) {
+    if(mat>8.5 && mat<9.5) {
         vec3 m=music(c.z);
         return lightColor(c.z,-.8+.2*m.y)*(.4+16.*m.x+5.*m.y+4.*m.z);
     }
-    if(mat>6.5) {
+    if(mat>6.5 && mat<8.5) {
         vec3 m=c.z>=0.?music(c.z):vec3(0);
         // Lanterns and fairy lights pulse with their stage only when close; distant forest lights stay calm.
         float prox=c.z>=0.?1.0-smoothstep(12.0,35.0,length(a.xz)):0.0;
@@ -576,7 +710,7 @@ void main() {
                 scene(p+vec3(0,0,e)).x-scene(p-vec3(0,0,e)).x));
         }
         col=lightAt(p,n,mat);
-        if(mat<9.5) {
+        if(mat<9.5 || mat>10.5) {
             float fog=1.-exp(-t*(.015+.012*exp(-max(p.y,0.)*.32)));
             col=mix(col,fogColor+vec3(.015,.025,.025)*noise(p.xz*.04+u_time*.009),fog);
         }

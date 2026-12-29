@@ -1,0 +1,73 @@
+namespace bush
+
+pub const CROWD_SIZE: u64 = 26u64
+
+pub fn crowd_id(crowd: str) -> Option<f32> {
+    match crowd {
+        "seated" => .Some(0.0),
+        "swaying" => .Some(1.0),
+        "dancing" => .Some(2.0),
+        _ => .None,
+    }
+}
+
+// Two 13-bit masks fit exactly in the shader's float uniforms.
+@derive(Copy)
+pub struct CrowdLayout { pub mask0: u32 = 0u32, pub mask1: u32 = 0u32 }
+
+// Keep these positions identical to crowdPosition in the shader.
+pub fn crowd_position(stage: u64, person: u64) -> Point {
+    if person >= 24u64 {
+        return Point { x: if person == 24u64 { -9.7 } else { 9.7 }, z: 5.2 }
+    }
+    let col = (person % 6u64).to_f32()
+    Point {
+        x: (if col < 3.0 { col - 3.0 } else { col - 2.0 }) * 2.45 +
+            (((person * 7u64 + stage * 3u64) % 11u64).to_f32() / 10.0 - 0.5) * 0.6,
+        z: 6.0 + (person / 6u64).to_f32() * 2.8 +
+            (((person * 13u64 + stage * 5u64) % 7u64).to_f32() / 6.0 - 0.5) * 0.7,
+    }
+}
+
+pub fn crowd_world(stage: Stage, p: Point) -> Point {
+    let c = std.f32.cos(stage.yaw)
+    let s = std.f32.sin(stage.yaw)
+    Point { x: stage.center.x + (c * p.x - s * p.z) * stage.scale,
+            z: stage.center.z + (s * p.x + c * p.z) * stage.scale }
+}
+
+pub fn crowd_present(crowd: CrowdLayout, person: u64) -> bool {
+    let mask = if person < 13u64 { crowd.mask0 } else { crowd.mask1 }
+    mask & (1u32 << (person % 13u64).to_u32()) != 0u32
+}
+
+pub fn crowd_layout(stages: [Stage], paths: [Trail]) -> Vec<CrowdLayout> {
+    let out: Vec<CrowdLayout> = []
+    for i in 0..stages.len() {
+        let crowd = CrowdLayout {}
+        for person in 0..CROWD_SIZE {
+            let p = crowd_world(stages[i], crowd_position(i, person))
+            if !walkable(p, stages, paths) { continue }
+            let setback = if person >= 24u64 { 3.1 } else { 2.6 }
+            let clear = for path in paths {
+                if trail_distance(p, path) < setback { break false }
+            } else { true }
+            if !clear { continue }
+            let bit = 1u32 << (person % 13u64).to_u32()
+            if person < 13u64 { crowd.mask0 = crowd.mask0 | bit } else { crowd.mask1 = crowd.mask1 | bit }
+        }
+        out.push(crowd)
+    }
+    out
+}
+
+pub fn crowd_walkable(p: Point, stages: [Stage], crowds: [CrowdLayout]) -> bool {
+    if stages.is_empty() { return true }
+    let i = nearest(p, stages)
+    let q = local(p, stages[i])
+    if std.f32.abs(q.x) > 12.0 || q.z < 3.0 || q.z > 17.0 { return true }
+    for person in 0..CROWD_SIZE {
+        if crowd_present(crowds[i], person) && distance(q, crowd_position(i, person)) < 0.85 { return false }
+    }
+    true
+}

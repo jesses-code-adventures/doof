@@ -6,6 +6,7 @@ pub struct State {
     pub album: Album
     pub stages: Vec<Stage> = []
     pub paths: Vec<Trail> = []
+    pub crowds: Vec<CrowdLayout> = []
     pub pos: Point = Point { x: 0.0, z: 18.0 }
     pub jump_height: f32 = 0.0
     pub jump_velocity: f32 = 0.0
@@ -65,9 +66,10 @@ pub fn new_state(raw: str) -> State {
     }
     let stages = layout(a.songs.len())
     let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
     let meters = Vec.filled<f32>(a.songs.len() * 3u64, 0.0)
     let clocks = Vec.filled<MediaClock>(a.songs.len(), MediaClock {})
-    State { album: move a, stages: move stages, paths: move paths, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
+    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
 }
 
 @derive(std.Json)
@@ -243,9 +245,9 @@ pub fn walk(mut s: State, dt: f32) {
     let dx = (std.f32.sin(s.yaw) * f + std.f32.cos(s.yaw) * r) * speed
     let dz = (0.0 - std.f32.cos(s.yaw) * f + std.f32.sin(s.yaw) * r) * speed
     let px = Point { x: s.pos.x + dx, z: s.pos.z }
-    if walkable(px, s.stages, s.paths) { s.pos.x = px.x }
+    if walkable(px, s.stages, s.paths) && crowd_walkable(px, s.stages, s.crowds) { s.pos.x = px.x }
     let pz = Point { x: s.pos.x, z: s.pos.z + dz }
-    if walkable(pz, s.stages, s.paths) { s.pos.z = pz.z }
+    if walkable(pz, s.stages, s.paths) && crowd_walkable(pz, s.stages, s.crowds) { s.pos.z = pz.z }
     s.yaw += ((if s.turn_right { 1.0 } else { 0.0 }) - (if s.turn_left { 1.0 } else { 0.0 })) * dt * 1.3
     let gravity = 14.0
     s.jump_height = std.f32.max(0.0, s.jump_height + s.jump_velocity * dt - gravity * dt * dt * 0.5)

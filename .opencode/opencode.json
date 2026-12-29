@@ -2,15 +2,19 @@
   "$schema": "https://opencode.ai/config.json",
   "providers": {
     "console": {
-      "name": "OpenCode Console CI",
-      "canonical": "openai",
+      "name": "OpenCode Go CI",
+      "canonical": "deepseek",
       "env": ["OPENCODE_API_KEY"],
-      "package": "@opencode/ai/providers/openai/responses",
+      "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "https://opencode.ai/inference/openai/v1"
+        "baseURL": "https://opencode.ai/inference/go/openai/v1"
+      },
+      "headers": {
+        "x-opencode-session": "{env:OPENCODE_CI_SESSION}",
+        "User-Agent": "opencode-doof-upgrader/1.0"
       },
       "models": {
-        "gpt-6.1-sol": {}
+        "deepseek-v4-pro": {}
       }
     }
   }

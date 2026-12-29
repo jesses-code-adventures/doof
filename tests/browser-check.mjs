@@ -86,6 +86,9 @@ try {
   assert.ok(renderChecks.aerialRoots, "the fig's aerial roots must extend continuously from the ground to its limbs");
   assert.ok(renderChecks.bareTreeRatio, "roughly one in five seed values must produce a bare tree, across all species");
   assert.ok(renderChecks.bareTrees.every(Boolean), "bare trees must have forked branches, open crowns, and bounded geometry");
+  assert.ok(renderChecks.crowdPoses.every(Boolean), "seated, swaying, and dancing people must have distinct poses");
+  assert.ok(renderChecks.doofstick && renderChecks.dragonStaff && renderChecks.poi, "doofsticks, rotating dragon staffs, and poi must render");
+  assert.ok(renderChecks.crowdLayout, "crowd placement and masks must agree with Blood and leave the centre aisle clear");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
   assert.equal(renderChecks.glError, 0);
@@ -99,6 +102,8 @@ try {
   console.log("lighting by default", await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return {strength:gl.getUniform(p,gl.getUniformLocation(p,'u_reactive')),motion:gl.getUniform(p,gl.getUniformLocation(p,'u_motion')),bands:__lightSamples.at(-1)}})()"));
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()"));
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_cloudTime'))>0 && gl.getUniform(p,gl.getUniformLocation(p,'u_time'))===0})()"));
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]===0})()"),
+    "reduced motion must freeze crowd and prop animation");
   const clip = { x: 500, y: 520, width: 440, height: 180, scale: 1 };
   const lightA = await send("Page.captureScreenshot", { format: "png", clip });
   await evaluate("new Promise(r=>setTimeout(r,700))");
@@ -114,18 +119,21 @@ try {
   await click("#pause-menu > button.setting:nth-of-type(2)");
   await click("#resume");
   await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
-  const seekAlways = async (beat, expectedColor) => {
+  const seekAlways = async (beat, expectedColor, expectedCrowd) => {
     await click(".quiet-button");
     await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
     await evaluate(`__media.find(m=>m.src.endsWith('/always%20there.mp3')).currentTime=${beat * 60 / 134}`);
     await click("#resume");
     await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
     await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);const c=gl.getUniform(p,gl.getUniformLocation(p,'u_colors[0]'));return ${JSON.stringify(expectedColor)}.every((v,i)=>Math.abs(c[i]-v/255)<.005)})()`);
+    await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[0]===${expectedCrowd}})()`);
+    const screenshot = await send("Page.captureScreenshot", { format: "png" });
+    await Bun.write(`target/crowd-${["seated", "swaying", "dancing"][expectedCrowd]}.png`, Buffer.from(screenshot.data, "base64"));
   };
-  await seekAlways(288.1, [196, 137, 232]);
+  await seekAlways(288.1, [196, 137, 232], 1);
   assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);const c=gl.getUniform(p,gl.getUniformLocation(p,'u_colors[0]')),s=gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'));return c.slice(0,3).some((v,i)=>Math.abs(v-s[i])>.02)})()"), "a base colour must generate a non-monochrome palette");
-  await seekAlways(512.1, [242, 173, 109]);
-  await seekAlways(0, [242, 173, 109]);
+  await seekAlways(512.1, [242, 173, 109], 2);
+  await seekAlways(0, [242, 173, 109], 0);
   console.log("Timeline checks passed: media seeking, section palette overrides, inheritance, and restart.");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()");

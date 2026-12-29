@@ -45,10 +45,12 @@ pub struct LightCue {
     pub side: f32 = 0.0
     pub sweep: f32 = 0.0
     pub energy: f32 = 1.0
+    pub crowd: f32 = 1.0
 }
 
 pub fn song_cue(song: Song, clock: MediaClock) -> LightCue {
     let cue = LightCue {}
+    cue.crowd = crowd_id(song.crowd) ?? 1.0
     if song.base_color is .Some(color) { cue.color = color_rgb(color) }
     let .Some(t) = song.timeline else { return cue }
     let .Some(offset) = t.beat_zero_seconds else { return cue }
@@ -58,6 +60,7 @@ pub fn song_cue(song: Song, clock: MediaClock) -> LightCue {
     let start = 0.0
     let end = (clock.duration - offset) * t.bpm / 60.0
     let base_color = cue.color
+    let base_crowd = cue.crowd
     for i in 0..t.sections.len() {
         let section = t.sections[i]
         if section.beat > beat { break }
@@ -66,6 +69,7 @@ pub fn song_cue(song: Song, clock: MediaClock) -> LightCue {
         end = if i + 1u64 < t.sections.len() { t.sections[i + 1u64].beat } else { (clock.duration - offset) * t.bpm / 60.0 }
         // Overrides belong to one section, not all following sections.
         cue.color = match section.base_color { .Some(c) => color_rgb(c), .None => base_color }
+        cue.crowd = match section.crowd { .Some(c) => crowd_id(c) ?? base_crowd, .None => base_crowd }
     }
     let bar = t.meter[0].to_f32() * 4.0 / t.meter[1].to_f32()
     let progress = if end > start { std.f32.min(1.0, std.f32.max(0.0, (beat - start) / (end - start))) } else { 0.0 }

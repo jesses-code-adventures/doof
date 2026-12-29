@@ -2,6 +2,7 @@ from datetime import date, timedelta
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -86,6 +87,14 @@ class Upgrades(unittest.TestCase):
                      ".opencode/opencode.json", "scripts/check-upgrade-patch.py",
                      "/app/world.blood", "app/../infra/doof.json"]:
             self.assertFalse(scope.allowed(path), path)
+
+    def test_ci_provider_uses_go_and_identifies_its_session(self):
+        provider = json.loads((ROOT / ".opencode/opencode.json").read_text())["providers"]["console"]
+        self.assertEqual(provider["settings"]["baseURL"], "https://opencode.ai/inference/go/openai/v1")
+        self.assertEqual(provider["package"], "@opencode/ai/providers/openai-compatible")
+        self.assertIn("deepseek-v4-pro", provider["models"])
+        self.assertEqual(provider["headers"]["x-opencode-session"], "{env:OPENCODE_CI_SESSION}")
+        self.assertTrue(provider["headers"]["User-Agent"].startswith("opencode-"))
 
     def test_published_pins_must_match_the_original_update_plan(self):
         plan = updates.plan(self.root, self.release, "d" * 40)

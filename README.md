@@ -126,18 +126,20 @@ Media and WASM/JS/CSS use independently content-hashed URLs with `Cache-Control:
 - Blood follows the latest stable GitHub release, never a downgrade or prerelease.
 - blood-web has no releases/tags, so it follows its default branch's latest commit.
 - No update means no OpenCode call. An open upgrade PR also skips the agent. Closed PRs aren't recreated for the same exact targets.
-- OpenCode V2 uses **GPT-6.1 Sol through OpenCode Console** to update pins, regenerate the lockfile, and fix compatibility issues, preserving the custom media/runtime behavior.
+- OpenCode V2 uses **DeepSeek V4 Pro through OpenCode Go** to update pins, regenerate the lockfile, and fix compatibility issues, preserving the custom media/runtime behavior.
 - `make test release` must pass before a separate publishing job pushes a new upgrade branch and opens a PR. It never force-pushes, approves, merges or deploys.
 - The agent has only a read-only GitHub token and no AWS credentials/OIDC permission. The write-enabled publishing job never runs generated code and rejects changes to infrastructure, workflows, album metadata, OpenCode config, or the updater itself.
 
 One-time model setup:
 
-1. In [OpenCode Console](https://opencode.ai/console), create a service-account API key with **Models only** access, credits and a small monthly spending budget.
+1. In [OpenCode Console](https://opencode.ai/console), use a Go/Go Plus workspace and create a service-account API key with **Models only** access. Leave **Use balance** off so exhausted Go allowances stop requests rather than charge credits.
 2. Save it in this repository's **Actions secrets** as `OPENCODE_API_KEY`, or run this in your own terminal and paste the key at its secure prompt:
 
    ```sh
    gh secret set OPENCODE_API_KEY --repo jesses-code-adventures/doof
    ```
+
+The `doof-blood-upgrades` service account has a **$5/month paid-spend safety budget**. Included Go usage does **not** count toward dollar budgets; it draws from your shared Go allowance. Balance fallback is disabled, so this workflow should incur no extra model charges. The Go endpoint, coding-agent user agent, and stable per-run session header are configured in `.opencode/opencode.json` and the workflow.
 
 GitHub's **Allow GitHub Actions to create and approve pull requests** setting must be enabled; the workflow itself never approves PRs. Default workflow-token permissions can remain read-only. PRs opened with `GITHUB_TOKEN` do not start other PR-triggered workflows; the updater runs its checks before publication, and your eventual manual merge triggers the normal deployment.
 
@@ -145,7 +147,7 @@ If branch publication succeeds but PR creation fails, open the PR manually from 
 
 The regular deployment and upgrade workflows share `scripts/install-blood.sh`. `workspace.blood` is the compiler-version source of truth; `scripts/blood-linux-x86_64.sha256` pins the official Linux archive checksum. OpenCode itself is pinned to 2.7.0 in the upgrade workflow. The AI call is only made after a real update is detected and requires the API secret; media files are never needed by the updater.
 
-### Song timelines and palettes
+### Song timelines, palettes, and crowds
 
 `base_color` is optional at song level and can be overridden by a section. Use a six-digit hexadecimal colour (`#RRGGBB`, case-insensitive). It anchors a three-colour palette: the base, an automatically derived neighbouring hue, and a complementary accent. Washes, beams and halos use different parts of the palette; the stage is not monochrome. This never tints the video itself.
 
@@ -154,13 +156,14 @@ The regular deployment and upgrade workflows share `scripts/install-blood.sh`. `
   "title": "Always there",
   "file": "audio/always there.mp3",
   "base_color": "#F2AD6D",
+  "crowd": "dancing",
   "timeline": {
     "bpm": 134,
     "meter": [4, 4],
     "beat_zero_seconds": 0,
     "sections": [
-      { "beat": 0, "name": "Intro", "look": "ambient" },
-      { "beat": 288, "name": "Halftime Drop", "look": "halftime", "base_color": "#C489E8" },
+      { "beat": 0, "name": "Intro", "look": "ambient", "crowd": "seated" },
+      { "beat": 288, "name": "Halftime Drop", "look": "halftime", "base_color": "#C489E8", "crowd": "swaying" },
       { "beat": 416, "name": "Link", "look": "build" }
     ]
   }
@@ -168,6 +171,10 @@ The regular deployment and upgrade workflows share `scripts/install-blood.sh`. `
 ```
 
 This is an excerpt; `public/album.json` contains the imported section lists.
+
+`crowd` accepts **`seated`**, **`swaying`** (the half-standing, half-dancing shuffle; default), or **`dancing`**. Set it on a song and optionally override it on individual sections, exactly like `base_color`: the next section without an override returns to the song setting. Unmapped timelines use the song setting.
+
+Each stage has up to 24 people in colourful patterned outfits, oversized hats, horns, goggles and glowing doofsticks, plus a dragon-staff spinner and a poi spinner at the sides where space permits. Props glow without fire or strobing. People keep their places when the pose changes; animation follows that stage's media clock and freezes when paused or reduced motion is requested. A central aisle and setbacks from the lantern trails preserve the thoroughfares; people have simple collision footprints.
 
 - Beats are **zero-based quarter notes**, not bar numbers or seconds. Sections must be strictly increasing; each lasts until the next section, or the media ends. A section without a colour uses the song's colour, not the previous section's override.
 - `beat_zero_seconds` is the signed media time at which arrangement beat 0 occurs. A positive value allows a lead-in; a negative value handles an export trimmed after arrangement beat 0. Set it to `null` (the default) to disable timeline scheduling while keeping audio-reactive lighting and the song palette.
@@ -198,6 +205,7 @@ Each stage measures its own **pre-distance-filter** bass, midrange, and treble. 
 
 - `app/world.blood`: config validation, stage layout, collision checks, attenuation, bass filtering.
 - `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.
+- `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.
 - `app/app.blood`, `view.blood`, `exports.blood`: Blood state, movement, settings, blood-web views and WASM exports.
 - `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
 - `site/main.blood`: Blood static site build with blood-web's `web_build.Site`.
@@ -221,6 +229,8 @@ With the local preview running, `bun tests/browser-check.mjs` checks the shader 
 This is a procedural, stylized first version, not a photorealistic forest. The ray-marched view caps internal resolution for device performance. Test on actual phones before publishing.
 
 Low shrubs are decorative, stay clear of stages and trails, and render within 65 metres to limit mobile GPU cost. Vegetation placement is cached in a texture rather than recalculated at every ray step.
+
+Crowds are stylized procedural figures, not roaming NPCs. Their geometry renders within 55 metres; test crowd-heavy views on actual phones before publishing.
 
 Audio streams rather than fully decoding an entire album into WASM memory, but every configured nonempty track currently has an active looping media element while exploring. Browser decoder/network limits still apply to very large albums; virtualize distant streams if that becomes necessary. Reactive lighting updates at approximately 12 Hz and is smoothed in Web Audio.
 

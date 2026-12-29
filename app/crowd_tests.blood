@@ -1,0 +1,75 @@
+namespace bush
+
+test "crowd types validate at song and section level and preserve legacy defaults" {
+    let legacy = parse_album(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)?
+    assert legacy.songs[0].crowd == "swaying"
+    for mode in ["seated", "swaying", "dancing"] {
+        let song = Song { title: "One", crowd: mode.clone(), timeline: .Some(Timeline {
+            bpm: 120.0, sections: [Section { beat: 0.0, name: "Intro", crowd: .Some(mode.clone()) }],
+        }) }
+        let raw = std.json.encode(Album { title: "Night", artist: "", songs: [move song] })
+        let _ = parse_album(raw)?
+    }
+    for raw in [
+        r#"{"title":"Night","artist":"","songs":[{"title":"One","crowd":"unknown"}]}"#,
+        r#"{"title":"Night","artist":"","songs":[{"title":"One","timeline":{"bpm":120,"sections":[{"beat":0,"name":"Intro","crowd":"Dancing"}]}}]}"#,
+    ] {
+        let rejected = try { let _ = parse_album(raw)?; false } catch { BadConfig { message } => message.contains("crowd") }
+        assert rejected
+    }
+}
+
+test "crowd section overrides return to the song setting on the next section and after looping" {
+    let song = Song { title: "One", crowd: "seated", timeline: .Some(Timeline {
+        bpm: 120.0, beat_zero_seconds: .Some(1.0),
+        sections: [
+            Section { beat: 0.0, name: "Intro" },
+            Section { beat: 4.0, name: "Build", crowd: .Some("swaying") },
+            Section { beat: 8.0, name: "Drop", crowd: .Some("dancing") },
+            Section { beat: 12.0, name: "Return" },
+        ],
+    }) }
+    for seconds in [0.5f32, 1.0f32, 7.0f32, 1.0f32] {
+        assert song_cue(song, MediaClock { seconds, duration: 30.0 }).crowd == 0.0
+    }
+    assert song_cue(song, MediaClock { seconds: 3.0 }).crowd == 1.0
+    assert song_cue(song, MediaClock { seconds: 5.0 }).crowd == 2.0
+    let unmapped = Song { title: "One", crowd: "seated", timeline: .Some(Timeline {
+        bpm: 120.0, sections: [Section { beat: 0.0, name: "Intro", crowd: .Some("dancing") }],
+    }) }
+    assert song_cue(unmapped, MediaClock { seconds: 5.0 }).crowd == 0.0
+}
+
+test "crowds leave arrival points, a centre aisle, and every lantern trail walkable" {
+    let stages = layout(17u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let people = 0u64
+    let performers = 0u64
+    for i in 0..stages.len() {
+        assert crowd_walkable(front(stages[i], 12.0 * stages[i].scale), stages, crowds)
+        for person in 0..CROWD_SIZE {
+            if !crowd_present(crowds[i], person) { continue }
+            people += 1u64
+            if person >= 24u64 { performers += 1u64 }
+            let q = crowd_position(i, person)
+            assert std.f32.abs(q.x) >= 2.1
+            let p = crowd_world(stages[i], q)
+            assert !crowd_walkable(p, stages, crowds)
+            let inverse = local(p, stages[i])
+            assert distance(q, inverse) < 0.001
+            for path in paths { assert trail_distance(p, path) >= 2.6 }
+        }
+    }
+    assert people > 100u64 && performers > 10u64
+    for path in paths {
+        for part in 0..2u64 {
+            let a = if part == 0u64 { path.a } else { path.b }
+            let b = if part == 0u64 { path.b } else { path.c }
+            for step in 0..21u64 {
+                let t = step.to_f32() / 20.0
+                assert crowd_walkable(Point { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }, stages, crowds)
+            }
+        }
+    }
+}

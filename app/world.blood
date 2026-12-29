@@ -12,6 +12,7 @@ pub struct Song {
     pub video: str = ""
     pub style: str = "canopy"
     pub base_color: Option<str> = .None
+    pub crowd: str = "swaying"
     pub timeline: Option<Timeline> = .None
 }
 
@@ -29,6 +30,7 @@ pub struct Section {
     pub name: str
     pub look: str = "reactive"
     pub base_color: Option<str> = .None
+    pub crowd: Option<str> = .None
 }
 
 @derive(std.Json)
@@ -63,6 +65,9 @@ pub fn parse_album(raw: str) -> Album fails { BadConfig } {
         if song.base_color is .Some(color) && color_rgb(color) is .None {
             fail BadConfig { message: "base_color for '${song.title}' must be #RRGGBB." }
         }
+        if crowd_id(song.crowd) is .None {
+            fail BadConfig { message: "Unknown crowd '${song.crowd}' for '${song.title}'. Choose seated, swaying, or dancing." }
+        }
         if song.timeline is .Some(t) {
             if !std.f32.is_finite(t.bpm) || t.bpm <= 0.0 || t.bpm > 400.0 {
                 fail BadConfig { message: "Timeline BPM for '${song.title}' must be greater than 0 and at most 400." }
@@ -88,6 +93,9 @@ pub fn parse_album(raw: str) -> Album fails { BadConfig } {
                 }
                 if section.base_color is .Some(color) && color_rgb(color) is .None {
                     fail BadConfig { message: "Section base_color for '${song.title}' must be #RRGGBB." }
+                }
+                if section.crowd is .Some(crowd) && crowd_id(crowd) is .None {
+                    fail BadConfig { message: "Unknown section crowd '$crowd' for '${song.title}'. Choose seated, swaying, or dancing." }
                 }
                 previous = section.beat
             }

@@ -124,6 +124,36 @@ void main() {
         pass=bareTree(seed) && fork.x<0. && abs(fork.y-(2.+species*.1))<.01 &&
              gap.x>.1 && gap.y<2.5 &&
              treeShape(vec3(6.,4.,0),seed).x>0. && treeShape(vec3(0,23.,0),seed).x>0.;
+    } else if(i==42) {
+        vec2 head=personShape(vec3(0,1.1,-.04),.2,0.,0.,0);
+        pass=head.x<0. && head.y>=12. && head.y<13. &&
+             personShape(vec3(0,1.75,-.04),.2,0.,0.,0).x>.1;
+    } else if(i==43) {
+        vec2 head=personShape(vec3(0,1.63,-.04),.2,1.,0.,0);
+        pass=head.x<0. && head.y>=12. && head.y<13.;
+    } else if(i==44) {
+        vec2 head=personShape(vec3(-.14,1.79,-.04),.2,2.,0.,0);
+        pass=head.x<0. && head.y>=12. && head.y<13. &&
+             abs(personShape(vec3(-.14,1.79,-.04),.2,2.,.25,0).x-head.x)>.01;
+    } else if(i==45) {
+        vec2 stick=personShape(vec3(.55,3.2,.1),0.,0.,0.,0);
+        pass=stick.x<0. && stick.y>=13. && stick.y<14.;
+    } else if(i==46) {
+        vec3 point=vec3(1.45,1.5,-.18);
+        vec2 staff=personShape(point,0.,1.,0.,1);
+        pass=staff.x<0. && staff.y>=13. && staff.y<14. &&
+             personShape(point,0.,1.,1.,1).x>.1;
+    } else if(i==47) {
+        vec3 point=vec3(.65,1.22+cos(1.5)*.68,-.18+sin(1.5)*.68);
+        vec2 poi=personShape(point,0.,1.,0.,2);
+        pass=poi.x<0. && poi.y>=13. && poi.y<14. &&
+             personShape(point,0.,1.,1.,2).x>.1;
+    } else if(i==48) {
+        pass=distance(crowdPosition(1.,0),vec2(-7.47,6.233333))<.001 &&
+             crowdPresent(vec4(0,0,1,4096),0) && crowdPresent(vec4(0,0,1,4096),25) &&
+             !crowdPresent(vec4(0,0,1,4096),1) &&
+             crowdShape(vec3(0,1.2,12.),0.,vec4(1,0,8191,8191)).x>.5 &&
+             crowdShape(vec3(-7.35,1.,6.),0.,vec4(1,0,0,0)).x>100.;
     } else {
         fragColor=vec4(sky(normalize(vec3((float(i)-9.)*.22,.45+float(i%3)*.12,-1.))),1.);
         return;
@@ -138,12 +168,12 @@ void main() {
   const blending = gl.isEnabled(gl.BLEND);
   const target = gl.createTexture(), fb = gl.createFramebuffer(), quad = gl.createVertexArray();
   gl.bindTexture(gl.TEXTURE_2D, target);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 42, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 49, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
-  gl.bindVertexArray(quad); gl.viewport(0, 0, 42, 1); gl.disable(gl.BLEND); gl.useProgram(program);
+  gl.bindVertexArray(quad); gl.viewport(0, 0, 49, 1); gl.disable(gl.BLEND); gl.useProgram(program);
   gl.uniform4fv(gl.getUniformLocation(program, "u_speaker"), geometry);
   gl.uniform4fv(gl.getUniformLocation(program, "u_colors[0]"), [1, 0, 0, 1]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_secondary[0]"), [.91, .33, 0, 0]);
@@ -151,8 +181,8 @@ void main() {
     gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
     gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const data = new Uint8Array(168);
-    gl.readPixels(0, 0, 42, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const data = new Uint8Array(196);
+    gl.readPixels(0, 0, 49, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
     return data;
   };
   const start = draw(0, 4), later = draw(180, 4), noVideo = draw(0, 0);
@@ -165,6 +195,11 @@ void main() {
     aerialRoots: start[35 * 4] === 255,
     bareTreeRatio: start[36 * 4] === 255,
     bareTrees: [37, 38, 39, 40, 41].map(i => start[i * 4] === 255),
+    crowdPoses: [42, 43, 44].map(i => start[i * 4] === 255),
+    doofstick: start[45 * 4] === 255,
+    dragonStaff: start[46 * 4] === 255,
+    poi: start[47 * 4] === 255,
+    crowdLayout: start[48 * 4] === 255,
     cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),
     videoScreen: start[16 * 4] === 255 && noVideo[16 * 4] === 0 && noVideo[17 * 4] === 255,
     screenBits: [start[16 * 4], start[17 * 4], noVideo[16 * 4], noVideo[17 * 4]],
