@@ -94,13 +94,13 @@ The supplied media are configured already. Source audio/video and generated buil
 
 Production: **https://doof.soundsystems.dev**. Dedicated private S3 bucket behind CloudFront; no app server. Infrastructure and non-secret outputs live in `infra/`. GitHub Actions tests, builds and deploys pushes to `main` (or a manual workflow run on `main`). GitHub uses a repository/branch-scoped AWS OIDC role, not stored AWS keys; it can publish site files but cannot replace media, delete objects or change infrastructure.
 
-One-time setup (also safe to rerun when infrastructure changes):
+One-time setup (also safe to rerun when infrastructure changes). Requires the AWS CLI and an authenticated GitHub CLI (`gh auth login`):
 
 ```sh
 AWS_PROFILE=sound-systems make bootstrap
 ```
 
-This creates the `doof-certificate` stack in `us-east-1` and the `doof` stack in `ap-southeast-2`: bucket, CloudFront/OAC, HTTPS certificate, DNS and deploy role. It uses the account's existing GitHub OIDC provider. Commit the generated `infra/config.json`; it contains no credentials. The bucket is retained if the stack is deleted.
+This creates the `doof-certificate` stack in `us-east-1` and the `doof` stack in `ap-southeast-2`: bucket, CloudFront/OAC, HTTPS certificate, DNS and deploy role. It uses the account's existing GitHub OIDC provider and reads this repository's exact OIDC subject prefix from GitHub, including immutable owner/repository IDs when enabled. Trust is limited to `main`; custom subject templates are rejected. Commit the generated `infra/config.json`; it contains no credentials. The bucket is retained if the stack is deleted.
 
 To publish or replace songs/videos:
 

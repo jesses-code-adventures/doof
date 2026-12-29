@@ -53,7 +53,22 @@ def stack_outputs(config, name, region=None):
     return {o["OutputKey"]: o["OutputValue"] for o in result["Stacks"][0]["Outputs"]}
 
 
+def github_subject_prefix(repository):
+    oidc = json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{repository}/actions/oidc/customization/sub"], text=True,
+    ))
+    if not oidc.get("use_default"):
+        raise ValueError("Custom GitHub OIDC subjects are not supported by this deployment.")
+    prefix = oidc.get("sub_claim_prefix")
+    if not prefix and not oidc.get("use_immutable_subject"):
+        prefix = f"repo:{repository}"
+    if not prefix or not re.fullmatch(r"repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?", prefix):
+        raise ValueError("GitHub did not return a valid repository OIDC subject prefix.")
+    return prefix
+
+
 def bootstrap(config):
+    prefix = github_subject_prefix(config["repository"])
     parameters = [f"DomainName={config['domain']}", f"HostedZoneId={config['hosted_zone_id']}"]
     aws(config, "cloudformation", "deploy", "--stack-name", "doof-certificate",
         "--template-file", str(ROOT / "infra/certificate.json"),
@@ -63,10 +78,10 @@ def bootstrap(config):
     aws(config, "cloudformation", "deploy", "--stack-name", "doof",
         "--template-file", str(ROOT / "infra/doof.json"), "--capabilities", "CAPABILITY_NAMED_IAM",
         "--parameter-overrides", *parameters, f"CertificateArn={cert}",
-        f"GitHubRepository={config['repository']}", "--no-fail-on-empty-changeset", capture=False)
+        f"GitHubSubjectPrefix={prefix}", "--no-fail-on-empty-changeset", capture=False)
     outputs = stack_outputs(config, "doof")
     config.update(bucket=outputs["BucketName"], distribution_id=outputs["DistributionId"],
-                  url=outputs["SiteUrl"], deploy_role_arn=outputs["DeployRoleArn"])
+                  url=outputs["SiteUrl"], deploy_role_arn=outputs["DeployRoleArn"], oidc_subject_prefix=prefix)
     write_json(ROOT / "infra/config.json", config)
     print(f"Ready: {config['url']}")
 

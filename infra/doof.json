@@ -5,7 +5,11 @@
     "DomainName": { "Type": "String" },
     "HostedZoneId": { "Type": "AWS::Route53::HostedZone::Id" },
     "CertificateArn": { "Type": "String" },
-    "GitHubRepository": { "Type": "String" }
+    "GitHubSubjectPrefix": {
+      "Type": "String",
+      "Description": "Exact GitHub OIDC subject prefix, including immutable IDs when enabled",
+      "AllowedPattern": "repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?"
+    }
   },
   "Resources": {
     "Bucket": {
@@ -162,7 +166,7 @@
             "Condition": {
               "StringEquals": {
                 "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                "token.actions.githubusercontent.com:sub": { "Fn::Sub": "repo:${GitHubRepository}:ref:refs/heads/main" }
+                "token.actions.githubusercontent.com:sub": { "Fn::Sub": "${GitHubSubjectPrefix}:ref:refs/heads/main" }
               }
             }
           }]

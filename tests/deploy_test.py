@@ -158,13 +158,37 @@ class Deployment(unittest.TestCase):
         trust = role["AssumeRolePolicyDocument"]["Statement"][0]["Condition"]["StringEquals"]
         self.assertEqual(trust["token.actions.githubusercontent.com:aud"], "sts.amazonaws.com")
         self.assertEqual(trust["token.actions.githubusercontent.com:sub"],
-                         {"Fn::Sub": "repo:${GitHubRepository}:ref:refs/heads/main"})
+                         {"Fn::Sub": "${GitHubSubjectPrefix}:ref:refs/heads/main"})
         statements = role["Policies"][0]["PolicyDocument"]["Statement"]
         writes = [s for s in statements if "s3:PutObject" in s["Action"]]
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0]["Resource"], {"Fn::Sub": "${Bucket.Arn}/site/*"})
         self.assertTrue(all(s["Effect"] == "Allow" and "s3:DeleteObject" not in s["Action"]
                             for s in statements))
+
+    def test_github_subject_uses_immutable_ids_when_enabled_and_keeps_legacy_support(self):
+        repository = "jesses-code-adventures/doof"
+        immutable = "repo:jesses-code-adventures@113159758/doof@1515077267"
+        for response, expected in [
+            ({"use_default": True, "use_immutable_subject": True, "sub_claim_prefix": immutable}, immutable),
+            ({"use_default": True}, f"repo:{repository}"),
+        ]:
+            with patch.object(deploy.subprocess, "check_output", return_value=json.dumps(response)) as gh:
+                self.assertEqual(deploy.github_subject_prefix(repository), expected)
+                gh.assert_called_once_with(
+                    ["gh", "api", f"repos/{repository}/actions/oidc/customization/sub"], text=True,
+                )
+
+    def test_github_subject_rejects_custom_missing_or_wildcard_identities(self):
+        for response in [
+            {"use_default": False},
+            {"use_default": True, "use_immutable_subject": True},
+            {"use_default": True, "sub_claim_prefix": "repo:owner/*"},
+            {"use_default": True, "sub_claim_prefix": "repo:owner/repo:ref:refs/heads/other"},
+        ]:
+            with patch.object(deploy.subprocess, "check_output", return_value=json.dumps(response)):
+                with self.assertRaises(ValueError):
+                    deploy.github_subject_prefix("owner/repo")
 
 
 if __name__ == "__main__":
