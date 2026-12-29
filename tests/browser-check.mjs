@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { renderProbe } from "./render-probe.mjs";
+const profile = await mkdtemp(join(tmpdir(), "bush-browser-"));
+const child = Bun.spawn([
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "--headless=new", "--no-first-run", "--no-default-browser-check",
+  `--user-data-dir=${profile}`, "--remote-debugging-port=0",
+  "--enable-unsafe-swiftshader", "about:blank",
+], { stdout: "ignore", stderr: "pipe" });
+let socket;
+try {
+  const endpoint = await new Promise(async (resolve, reject) => {
+    let text = "";
+    const timeout = setTimeout(() => reject(new Error("Chrome did not start")), 20000);
+    for await (const chunk of child.stderr) {
+      text += new TextDecoder().decode(chunk);
+      const found = text.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (found) { clearTimeout(timeout); resolve(found[1]); break; }
+    }
+  });
+  const port = new URL(endpoint).port;
+  const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === "page");
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r) => socket.addEventListener("open", r, { once: true }));
+  let seq = 0;
+  const pending = new Map(), logs = [];
+  socket.addEventListener("message", ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.id) {
+      const call = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) call.reject(new Error(JSON.stringify(msg.error)));
+      else call.resolve(msg.result);
+    } else if (msg.method === "Runtime.exceptionThrown" || msg.method === "Runtime.consoleAPICalled") logs.push(msg);
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  };
+  const wait = (expression) => evaluate(`new Promise((resolve, reject) => {
+    const end = performance.now() + 20000;
+    const check = () => {
+      if (${expression}) return resolve(true);
+      if (performance.now() > end) return reject(new Error("Timed out: " + ${JSON.stringify(expression)}));
+      setTimeout(check, 100);
+    }; check();
+  })`);
+  const click = async (selector) => {
+    const p = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...p });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...p });
+  };
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[];
+    const locations=new WeakMap(), getLocation=WebGL2RenderingContext.prototype.getUniformLocation, upload=WebGL2RenderingContext.prototype.uniform4fv;
+    WebGL2RenderingContext.prototype.getUniformLocation=function(p,n){const l=getLocation.call(this,p,n);if(l)locations.set(l,n);return l};
+    WebGL2RenderingContext.prototype.uniform4fv=function(l,v,...rest){if(locations.get(l)==="u_music[0]"){__lightSamples.push(Array.from(v));if(__lightSamples.length>100)__lightSamples.shift()}return upload.call(this,l,v,...rest)};
+    window.Audio = new Proxy(window.Audio, { construct(T,args) { const m = new T(...args); window.__media.push(m); return m; } });
+    window.AudioContext = new Proxy(window.AudioContext, { construct(T,args) { const c = new T(...args); window.__contexts.push(c); return c; } });
+    document.addEventListener("bw-port", e => { const m=JSON.parse(e.detail); if(m.kind==="configure") { for(const v of document.querySelectorAll("video")) if(!__media.includes(v)) __media.push(v); } if(m.kind==="frame") { window.__frames.push(m); if(window.__frames.length>100) window.__frames.shift(); } }, true);
+  ` });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await send("Page.navigate", { url: "http://localhost:4173" });
+  await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+  console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
+  const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
+  console.log("geometry/cloud probes", renderChecks);
+  assert.ok(renderChecks.speakers.every(Boolean));
+  assert.ok(renderChecks.styles.every(Boolean));
+  assert.ok(renderChecks.theaterScreen.every(Boolean));
+  assert.ok(renderChecks.palette.every(Boolean));
+  assert.ok(renderChecks.videoScreen);
+  assert.ok(renderChecks.cloudsChanged);
+  assert.equal(renderChecks.glError, 0);
+  let image = await send("Page.captureScreenshot", { format: "png" });
+  await Bun.write("target/desktop.png", Buffer.from(image.data, "base64"));
+  await click("#enter");
+  await wait("document.querySelector('.quiet-button') && window.__media.every(m => !m.paused && m.readyState >= 2 && m.currentTime > 0.3)");
+  console.log("playing", await evaluate("({audio:__contexts.map(c=>c.state),media:__media.map(m=>({time:m.currentTime,paused:m.paused,error:m.error?.message})),frame:__frames.at(-1)})"));
+  assert.equal(await evaluate("__contexts[0].state"), "running");
+  await wait("__lightSamples.at(-1)?.some((v,i)=>i%4>0 && v>0.01)");
+  console.log("lighting by default", await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return {strength:gl.getUniform(p,gl.getUniformLocation(p,'u_reactive')),motion:gl.getUniform(p,gl.getUniformLocation(p,'u_motion')),bands:__lightSamples.at(-1)}})()"));
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()"));
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_cloudTime'))>0 && gl.getUniform(p,gl.getUniformLocation(p,'u_time'))===0})()"));
+  const clip = { x: 500, y: 520, width: 440, height: 180, scale: 1 };
+  const lightA = await send("Page.captureScreenshot", { format: "png", clip });
+  await evaluate("new Promise(r=>setTimeout(r,700))");
+  const lightB = await send("Page.captureScreenshot", { format: "png", clip });
+  assert.notEqual(lightA.data, lightB.data, "music must visibly change the reactive scene");
+  await Bun.write("target/light-a.png", Buffer.from(lightA.data, "base64"));
+  await Bun.write("target/light-b.png", Buffer.from(lightB.data, "base64"));
+  await click(".quiet-button");
+  await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
+  await click("#pause-menu > button.setting:nth-of-type(2)");
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return matchMedia('(prefers-reduced-motion: reduce)').matches && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===0})()"));
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return Array.from(gl.getUniform(p,gl.getUniformLocation(p,'u_rhythm[0]'))).slice(0,3).every(v=>v===0)})()"));
+  await click("#pause-menu > button.setting:nth-of-type(2)");
+  await click("#resume");
+  await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+  const seekAlways = async (beat, expectedColor) => {
+    await click(".quiet-button");
+    await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
+    await evaluate(`__media.find(m=>m.src.endsWith('/always%20there.mp3')).currentTime=${beat * 60 / 134}`);
+    await click("#resume");
+    await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+    await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);const c=gl.getUniform(p,gl.getUniformLocation(p,'u_colors[0]'));return ${JSON.stringify(expectedColor)}.every((v,i)=>Math.abs(c[i]-v/255)<.005)})()`);
+  };
+  await seekAlways(288.1, [196, 137, 232]);
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);const c=gl.getUniform(p,gl.getUniformLocation(p,'u_colors[0]')),s=gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'));return c.slice(0,3).some((v,i)=>Math.abs(v-s[i])>.02)})()"), "a base colour must generate a non-monochrome palette");
+  await seekAlways(512.1, [242, 173, 109]);
+  await seekAlways(0, [242, 173, 109]);
+  console.log("Timeline checks passed: media seeking, section palette overrides, inheritance, and restart.");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()");
+  const escape = async () => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  };
+  await escape();
+  await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
+  await escape();
+  await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+  await escape();
+  await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
+  await click("#resume");
+  await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+  await click(".quiet-button");
+  await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
+  await click("#resume");
+  await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
+  await click(".quiet-button");
+  await wait("document.querySelector('#pause-menu').open");
+  await click(".stage-directory summary");
+  await click(".stage-directory button:nth-of-type(4)");
+  await wait("document.querySelector('.location-name')?.textContent === 'Pollen' && !document.querySelector('#pause-menu').open");
+  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'))[3]===2})()");
+  image = await send("Page.captureScreenshot", { format: "png" });
+  await Bun.write("target/totems-stage.png", Buffer.from(image.data, "base64"));
+  console.log("pollen", await evaluate("({location:document.querySelector('.location-name').textContent,frame:__frames.at(-1)})"));
+  const beforeWalk = await evaluate("__frames.at(-1)");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", code: "KeyW", windowsVirtualKeyCode: 87 });
+  await evaluate("new Promise(r=>setTimeout(r,600))");
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "w", code: "KeyW", windowsVirtualKeyCode: 87 });
+  const afterWalk = await evaluate("__frames.at(-1)");
+  assert.ok((afterWalk.x-beforeWalk.x)*Math.sin(beforeWalk.yaw) - (afterWalk.z-beforeWalk.z)*Math.cos(beforeWalk.yaw) > 0);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await wait("__frames.at(-1).y > 1.9");
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_eye'))[1]>1.8})()"), "Space must lift the camera");
+  await wait("Math.abs(__frames.at(-1).y-1.72)<.001");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, autoRepeat: true });
+  await evaluate("new Promise(r=>setTimeout(r,200))");
+  assert.ok(await evaluate("Math.abs(__frames.at(-1).y-1.72)<.001"), "holding Space must not bounce after landing");
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  assert.equal(await evaluate("scrollY"), 0);
+  await click(".top-controls .volume button");
+  await wait("__frames.at(-1).muted");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await wait("!__frames.at(-1).muted");
+  await evaluate("new Promise(r=>setTimeout(r,200))");
+  assert.ok(await evaluate("Math.abs(__frames.at(-1).y-1.72)<.001"), "Space on a focused button must activate it, not jump");
+  await evaluate("world.focus()");
+  console.log("Space jump passed: camera rises, lands, and does not auto-repeat.");
+  await click(".quiet-button");
+  await wait("document.querySelector('#pause-menu').open");
+  await click(".stage-directory summary");
+  await click(".stage-directory button:nth-of-type(5)");
+  await wait("document.querySelector('.location-name')?.textContent === 'Seeing' && !document.querySelector('#pause-menu').open");
+  await wait("(() => {const v=document.querySelector('.video-screen[data-active]'); return v?.readyState>=2 && !v.paused && v.currentTime>0})()");
+  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'))[3]===1})()");
+  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM),v=document.querySelector('.video-screen[data-active]');return Math.abs(gl.getUniform(p,gl.getUniformLocation(p,'u_videoAspect'))-v.videoWidth/v.videoHeight)<.001})()"));
+  assert.ok(await evaluate("__media.includes(document.querySelector('.video-screen[data-active]')) && !__media.some(m=>m.src.endsWith('/seeing.mp3'))"));
+  image = await send("Page.captureScreenshot", { format: "png" });
+  await Bun.write("target/video-stage.png", Buffer.from(image.data, "base64"));
+  const pressF = async () => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "f", code: "KeyF", windowsVirtualKeyCode: 70 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "f", code: "KeyF", windowsVirtualKeyCode: 70 });
+  };
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await send("Page.bringToFront");
+  const pointerLock = await send("Runtime.evaluate", { expression: "world.requestPointerLock()", awaitPromise: true, userGesture: true });
+  assert.ok(!pointerLock.exceptionDetails, "fullscreen regression must start with a captured mouse");
+  await wait("document.pointerLockElement === world");
+  await pressF();
+  await wait("document.fullscreenElement === document.querySelector('.video-screen[data-active]')");
+  assert.equal(await evaluate("__frames.at(-1).paused"), false);
+  await pressF();
+  await wait("!document.fullscreenElement && !document.querySelector('#pause-menu').open && !__frames.at(-1).paused");
+  await evaluate("new Promise(r=>setTimeout(r,500))");
+  assert.ok(await evaluate("!document.querySelector('#pause-menu').open && !__frames.at(-1).paused"), "fullscreen exit must remain unpaused after native focus/lock events settle");
+  await pressF();
+  await wait("document.fullscreenElement === document.querySelector('.video-screen[data-active]')");
+  await escape();
+  await wait("!document.fullscreenElement && !document.querySelector('#pause-menu').open && !__frames.at(-1).paused");
+  console.log("video screen fullscreen", await evaluate("({video:document.querySelector('.video-screen[data-active]').currentTime,full:!!document.fullscreenElement,paused:__frames.at(-1).paused})"));
+  if (await evaluate("!!document.pointerLockElement")) await escape();
+  else await click(".quiet-button");
+  await wait("document.querySelector('#pause-menu').open");
+  await click("#pause-volume");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Home", code: "Home", windowsVirtualKeyCode: 36 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Home", code: "Home", windowsVirtualKeyCode: 36 });
+  await wait("document.querySelector('#pause-volume').value === '0'");
+  assert.equal(Number(await evaluate("localStorage.getItem('bush-volume')")), 0);
+  await click("#resume");
+  await wait("!document.querySelector('#pause-menu').open");
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await wait("window.innerWidth === 390 && document.querySelector('#joystick') && world.width === 390");
+  console.log("mobile", await evaluate("({viewport:[innerWidth,innerHeight],joystick:getComputedStyle(document.querySelector('#joystick')).display,canvas:[world.width,world.height],overflow:document.documentElement.scrollWidth>innerWidth})"));
+  image = await send("Page.captureScreenshot", { format: "png" });
+  await Bun.write("target/mobile.png", Buffer.from(image.data, "base64"));
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+  await send("Page.navigate", { url: "http://localhost:4173" });
+  await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+  await click("#enter");
+  await wait("__frames.at(-1)?.paused === false && document.querySelector('#joystick')");
+  const joy = await evaluate("(() => {const r=document.querySelector('#joystick').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1};})()");
+  const look = { x: 290, y: 400, id: 2 };
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [joy] });
+  await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...joy, y: joy.y + 30 }] });
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...joy, y: joy.y + 30 }, look] });
+  await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...joy, y: joy.y + 30 }, { ...look, x: 325, y: 380 }] });
+  await evaluate("new Promise(r=>setTimeout(r,500))");
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  console.log("touch", await evaluate("__frames.at(-1)"));
+  assert.ok(await evaluate("__frames.at(-1).z > 18 && __frames.at(-1).yaw > 0.05"));
+  const errors = logs.filter(m => m.method === "Runtime.exceptionThrown" || m.params.type === "error");
+  console.log("console errors", JSON.stringify(errors));
+  assert.equal(errors.length, 0);
+  console.log("Browser checks passed.");
+} finally {
+  socket?.close();
+  child.kill();
+  await child.exited;
+  await rm(profile, { recursive: true, force: true });
+}

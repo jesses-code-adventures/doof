@@ -1,0 +1,132 @@
+// Run inside the browser to check the actual compiled stage geometry.
+export function renderProbe() {
+  const gl = document.querySelector("#world").getContext("webgl2");
+  const original = gl.getParameter(gl.CURRENT_PROGRAM);
+  const source = gl.getAttachedShaders(original).map(s => gl.getShaderSource(s));
+  const fragment = source.find(s => s.includes("vec2 stageShape"));
+  const vertex = source.find(s => s.includes("gl_VertexID"));
+  const geometry = gl.getUniform(original, gl.getUniformLocation(original, "u_speaker"));
+  const compile = (type, text) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, text); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const vs = compile(gl.VERTEX_SHADER, vertex);
+  const fs = compile(gl.FRAGMENT_SHADER, fragment.slice(0, fragment.lastIndexOf("void main()")) + `
+void main() {
+    int i=int(gl_FragCoord.x);
+    float center=u_speaker.x+u_speaker.y;
+    bool pass=false;
+    if(i==0) {
+        vec2 p=stageShape(vec3(4.8,center+u_speaker.y-.04,2.75),0.,0.);
+        pass=p.y==6. && abs(p.x)<.01;
+    } else if(i==1) {
+        vec3 p=speakerLocal(vec3(4.8,center-u_speaker.z,2.75));
+        pass=abs(p.y+u_speaker.z)<.001 && abs(p.y)+u_speaker.w<u_speaker.y;
+    } else if(i==2) {
+        vec2 p=stageShape(vec3(4.8,u_speaker.x-.04,2.75),0.,0.);
+        pass=p.y==4.;
+    } else if(i==3) {
+        vec2 p=stageShape(vec3(4.8,center+u_speaker.y+.1,2.75),0.,0.);
+        pass=p.x>.05;
+    } else if(i==16) {
+        vec2 p=stageShape(vec3(0.,3.8,-3.2),4.,0.);
+        pass=p.y==10. && p.x<0.;
+    } else if(i==17) {
+        vec2 p=stageShape(vec3(0.,3.8,-3.2),4.,0.);
+        pass=p.y!=10.;
+    } else if(i==18) {
+        vec2 p=stageShape(vec3(0.,9.,0.),0.,0.);
+        pass=p.y==5. && p.x<0.;
+    } else if(i==19) {
+        pass=stageShape(vec3(0.,9.,0.),0.,1.).x>.1 &&
+             stageShape(vec3(0.,9.,0.),0.,2.).x>.1;
+    } else if(i==20) {
+        vec2 p=stageShape(vec3(5.9,3.8,-3.2),0.,1.);
+        pass=p.y==4. && p.x<0.;
+    } else if(i==21) {
+        vec2 p=stageShape(vec3(3.3,3.8,-3.65),0.,2.);
+        pass=p.y==2. && p.x<0.;
+    } else if(i==22) {
+        pass=stageShape(vec3(3.3,3.8,-3.65),0.,0.).x>.1 &&
+             stageShape(vec3(3.3,3.8,-3.65),0.,1.).x>.1;
+    } else if(i==23) {
+        pass=true;
+        for(int style=0;style<3;style++) {
+            vec4 bounds=screenBounds();
+            vec2 screen=stageShape(vec3(0.,bounds.z,bounds.w),4.,float(style));
+            vec2 speaker=stageShape(vec3(4.8,center+u_speaker.y-.04,2.75),4.,float(style));
+            pass=pass && screen.y==10. && screen.x<0. && speaker.y==6.;
+        }
+    } else if(i==24) {
+        pass=true;
+        for(int style=0;style<3;style++) for(int x=-1;x<=1;x+=2) for(int y=-1;y<=1;y+=2) {
+            vec2 p=stageShape(vec3(float(x)*5.55,3.8+float(y)*3.05,-3.2),4.,float(style));
+            pass=pass && p.y==10. && p.x<0.;
+        }
+    } else if(i==25) {
+        vec2 rim=stageShape(vec3(5.65,3.8,-2.97),4.,1.);
+        pass=rim.y==9. && rim.x<0. &&
+             stageShape(vec3(5.72,3.8,-3.2),4.,1.).y!=10.;
+    } else if(i==26) {
+        vec2 middle=screenUV(vec3(0.,3.8,-3.2),16./9.);
+        vec2 side=screenUV(vec3(5.615,3.8,-3.2),4./3.);
+        vec2 top=screenUV(vec3(0.,3.8+3.115,-3.2),2.4);
+        pass=length(middle-vec2(.5))<.001 && side.x>1. && top.y<0.;
+    } else if(i==27) {
+        pass=length(lightColor(0.,0.)-vec3(1.,0.,0.))<.001;
+    } else if(i==28) {
+        pass=length(lightColor(0.,-1.)-vec3(0.,1.,1.))<.001;
+    } else if(i==29) {
+        pass=length(lightColor(0.,1.)-vec3(.91,.33,0.))<.001;
+    } else {
+        fragColor=vec4(sky(normalize(vec3((float(i)-9.)*.22,.45+float(i%3)*.12,-1.))),1.);
+        return;
+    }
+    fragColor=vec4(vec3(pass?1.:0.),1.);
+}`);
+  const program = gl.createProgram();
+  gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  const viewport = gl.getParameter(gl.VIEWPORT), fbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const texture = gl.getParameter(gl.TEXTURE_BINDING_2D), vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  const blending = gl.isEnabled(gl.BLEND);
+  const target = gl.createTexture(), fb = gl.createFramebuffer(), quad = gl.createVertexArray();
+  gl.bindTexture(gl.TEXTURE_2D, target);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 30, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+  gl.bindVertexArray(quad); gl.viewport(0, 0, 30, 1); gl.disable(gl.BLEND); gl.useProgram(program);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_speaker"), geometry);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_colors[0]"), [1, 0, 0, 1]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_secondary[0]"), [.91, .33, 0, 0]);
+  const draw = (time, videoStage) => {
+    gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
+    gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const data = new Uint8Array(120);
+    gl.readPixels(0, 0, 30, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return data;
+  };
+  const start = draw(0, 4), later = draw(180, 4), noVideo = draw(0, 0);
+  const result = {
+    speakers: [0, 1, 2, 3].map(i => start[i * 4] === 255),
+    styles: [18, 19, 20, 21, 22, 23].map(i => start[i * 4] === 255),
+    theaterScreen: [24, 25, 26].map(i => start[i * 4] === 255),
+    palette: [27, 28, 29].map(i => start[i * 4] === 255),
+    cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),
+    videoScreen: start[16 * 4] === 255 && noVideo[16 * 4] === 0 && noVideo[17 * 4] === 255,
+    screenBits: [start[16 * 4], start[17 * 4], noVideo[16 * 4], noVideo[17 * 4]],
+    geometry: Array.from(geometry),
+    glError: gl.getError(),
+  };
+  gl.useProgram(original); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.bindVertexArray(vao);
+  gl.bindTexture(gl.TEXTURE_2D, texture); gl.viewport(...viewport);
+  if (blending) gl.enable(gl.BLEND);
+  gl.deleteFramebuffer(fb); gl.deleteTexture(target); gl.deleteVertexArray(quad);
+  gl.deleteProgram(program); gl.deleteShader(vs); gl.deleteShader(fs);
+  return result;
+}

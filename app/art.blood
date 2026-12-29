@@ -15,7 +15,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     if fresh { g.create_frag_program(1u32, shader()); s.ready = true }
     g.use_program(1u32)
     g.uniform_2f("u_resolution", s.width, s.height)
-    g.uniform_3f("u_eye", s.pos.x, 1.72, s.pos.z)
+    g.uniform_3f("u_eye", s.pos.x, EYE_HEIGHT + s.jump_height, s.pos.z)
     g.uniform_2f("u_look", s.yaw, s.pitch)
     g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
     g.uniform_1f("u_cloudTime", s.cloud_time)
@@ -33,17 +33,40 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     let count = std.num.min(visible.len(), 25u64)
     let poses: Vec<f32> = []
     let levels: Vec<f32> = []
+    let secondary: Vec<f32> = []
+    let colors: Vec<f32> = []
+    let rhythm: Vec<f32> = []
     for slot in 0..count {
         let i = visible[slot]
         let stage = s.stages[i]
         poses.push(stage.center.x); poses.push(stage.center.z); poses.push(stage.yaw); poses.push(stage.scale)
         levels.push(i.to_f32())
         for band in 0..3u64 { levels.push(s.meters[i * 3u64 + band]) }
+        let cue = song_cue(s.album.songs[i], s.clocks[i])
+        match cue.color {
+            .Some(c) => {
+                colors.push(c.r); colors.push(c.g); colors.push(c.b); colors.push(1.0)
+                let accent = analogous(c)
+                secondary.push(accent.r); secondary.push(accent.g); secondary.push(accent.b)
+            },
+            .None => {
+                for _ in 0..4u64 { colors.push(0.0) }
+                for _ in 0..3u64 { secondary.push(0.0) }
+            },
+        }
+        // Share the old style uniform's slot to stay within mobile uniform limits.
+        secondary.push(style_id(s.album.songs[i].style) ?? 0.0)
+        let motion = if gentle_lights(s) { 0.0 } else { 1.0 }
+        rhythm.push(cue.pulse * motion); rhythm.push(cue.side * motion)
+        rhythm.push(cue.sweep * motion); rhythm.push(cue.energy)
     }
     g.uniform_1i("u_stageCount", count.to_i32())
     if count > 0u64 {
         g.uniform_4fv("u_stages[0]", poses)
         g.uniform_4fv("u_music[0]", levels)
+        g.uniform_4fv("u_secondary[0]", secondary)
+        g.uniform_4fv("u_colors[0]", colors)
+        g.uniform_4fv("u_rhythm[0]", rhythm)
     }
     let paths: Vec<f32> = []
     for path in s.paths {
@@ -88,11 +111,12 @@ in vec2 v_uv;
 out vec4 fragColor;
 uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
-uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage;
+uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
 uniform sampler2D u_video;
 uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount;
 uniform vec4 u_music[25], u_stages[25], u_paths[50];
+uniform vec4 u_colors[25], u_secondary[25], u_rhythm[25];
 uniform sampler2D u_trees;
 uniform vec2 u_treeOrigin;
 
@@ -125,8 +149,20 @@ vec3 stageCell(vec2 p) {
     }
     return nearest;
 }
-vec3 music(float slot) { return slot<0.?vec3(0):u_music[int(slot)].yzw*u_reactive; }
+vec3 music(float slot) {
+    if(slot<0.) return vec3(0);
+    vec4 rhythm=u_rhythm[int(slot)];
+    return u_music[int(slot)].yzw*u_reactive*rhythm.w*vec3(1.+rhythm.x*.65,1.+rhythm.x*.25,1.);
+}
 float stageId(float slot) { return slot<0.?0.:u_music[int(slot)].x; }
+vec3 lightColor(float slot,float shift) {
+    if(slot>=0. && u_colors[int(slot)].a>.5) {
+        vec3 base=u_colors[int(slot)].rgb;
+        vec3 complement=vec3(max(max(base.r,base.g),base.b)+min(min(base.r,base.g),base.b))-base;
+        return shift<0.?mix(base,complement,min(-shift,1.)):mix(base,u_secondary[int(slot)].rgb,min(shift,1.));
+    }
+    return palette(stageId(slot)+shift);
+}
 vec3 stageLocal(vec3 p,float slot) {
     vec4 stage=u_stages[int(slot)];
     vec2 d=p.xz-stage.xy;
@@ -195,17 +231,44 @@ vec3 lampPosition(vec3 a,float id) {
     vec2 seed=vec2(id,side*19.3);
     return vec3(side*(7.3+hash(seed)*1.5),2.4+hash(seed+7.)*.9,6.7+hash(seed+11.)*3.);
 }
-vec2 stageShape(vec3 a,float id) {
+// Half-size and centre shared by the screen geometry and texture mapping.
+vec4 screenBounds() {
+    return vec4(5.615,3.115,3.8,-3.2);
+}
+vec2 screenUV(vec3 a,float aspect) {
+    vec4 screen=screenBounds();
+    vec2 uv=vec2(a.x,screen.z-a.y)/(screen.xy*2.);
+    float ratio=screen.x/screen.y/aspect;
+    return uv*vec2(max(ratio,1.),max(1./ratio,1.))+.5;
+}
+vec2 stageShape(vec3 a,float id,float style) {
     vec2 hit=vec2(box(a-vec3(0,u_speaker.x*.5,0),vec3(6.,u_speaker.x*.5,3.)),4.);
     vec3 pole=a; pole.x=abs(pole.x)-6.2; pole.z=abs(pole.z)-3.2;
-    hit=pick(hit,vec2(capsule(pole,vec3(0),vec3(.2+.15*sin(id),6.8,.08*cos(id)),.115),4.));
-    float roofHeight=6.5-abs(a.x)*.2+.15*sin(a.z*.7+id)+.025*a.x*a.z;
-    float sail=max(abs(a.y-roofHeight)-.045,max(abs(a.x)-6.6,abs(a.z)-3.7));
-    hit=pick(hit,vec2(sail,5.));
+    float poleHeight=style<.5?9.2:6.8;
+    hit=pick(hit,vec2(capsule(pole,vec3(0),vec3(.2+.15*sin(id),poleHeight,.08*cos(id)),.115),4.));
+    if(style<.5) {
+        float roofHeight=9.-abs(a.x)*.2+.15*sin(a.z*.7+id)+.025*a.x*a.z;
+        float sail=max(abs(a.y-roofHeight)-.045,max(abs(a.x)-6.6,abs(a.z)-3.7));
+        hit=pick(hit,vec2(sail,5.));
+    } else if(style<1.5) {
+        vec3 frame=a-vec3(0,3.8,-3.2);
+        float outline=max(abs(frame.x)-5.9,abs(frame.y)-3.4);
+        hit=pick(hit,vec2(max(abs(outline)-.17,abs(frame.z)-.2),4.));
+        float inset=max(abs(frame.x)-5.65,abs(frame.y)-3.15);
+        hit=pick(hit,vec2(max(abs(inset)-.035,abs(frame.z-.23)-.04),9.));
+    } else {
+        for(int i=0;i<3;i++) {
+            float x=3.3+float(i)*1.35, height=4.4+float(i)*1.5;
+            vec3 post=vec3(abs(a.x)-x,a.y-height*.5,a.z+3.65);
+            hit=pick(hit,vec2(box(post,vec3(.28,height*.5,.3)),2.));
+            hit=pick(hit,vec2(box(post-vec3(0,height*.5-.1,0),vec3(.3,.07,.32)),9.));
+        }
+    }
     hit=pick(hit,vec2(box(speakerLocal(a),vec3(.7,u_speaker.y,.65)),6.));
     if(abs(id-u_videoStage)<.5) {
-        float screen=max(max(abs(a.x)-2.7,abs(a.y-3.4)-1.51875),abs(a.z+2.8)-.06);
-        hit=pick(hit,vec2(screen,10.));
+        vec4 screen=screenBounds();
+        float surface=max(max(abs(a.x)-screen.x,abs(a.y-screen.z)-screen.y),abs(a.z-screen.w)-.06);
+        hit=pick(hit,vec2(surface,10.));
     } else {
         float halo=max(abs(length(a.xy-vec2(0,3.4))-1.7)-.09,abs(a.z+2.8)-.08);
         hit=pick(hit,vec2(halo,9.));
@@ -274,7 +337,7 @@ vec2 scene(vec3 p) {
     }
     vec3 c=stageCell(p.xz);
     if(c.z>=0. && length(p.xz-u_stages[int(c.z)].xy)<13.5*u_stages[int(c.z)].w) {
-        vec2 shape=stageShape(stageLocal(p,c.z),stageId(c.z));
+        vec2 shape=stageShape(stageLocal(p,c.z),stageId(c.z),u_secondary[int(c.z)].w);
         shape.x*=u_stages[int(c.z)].w;
         hit=pick(hit,shape);
     }
@@ -335,7 +398,7 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
     }
     else if(mat<4.5) color=vec3(.24,.16,.085)*( .75+.25*sin(p.x*8.+p.y*1.5));
     else if(mat<5.5) {
-        color=mix(vec3(.5,.34,.22),palette(id),.35);
+        color=mix(vec3(.5,.34,.22),lightColor(c.z,0.),.35);
         color*=.92+.08*noise(a.xz*35.);
     } else if(mat<6.5) {
         color=vec3(.035,.041,.042);
@@ -353,24 +416,25 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
     vec3 illumination=ambient+vec3(.22,.31,.34)*moon;
     if(c.z>=0.) {
         vec3 m=music(c.z);
-        vec3 tint=mix(vec3(1.,.55,.25),palette(id+.6*m.x),.65);
+        vec3 tint=lightColor(c.z,.6*m.x);
         float dist=length(a-vec3(0,4.,0));
         float down=max(dot(n,normalize(vec3(0,5,0)-a)),0.);
         illumination+=tint*(1.5+m.x*22.+m.y*5.)*down/(1.+dist*dist*.045);
         vec3 up=vec3(0,1.,0)-a;
-        illumination+=palette(id+.8+.4*m.y)*(.4+m.y*12.)*max(dot(n,normalize(up)),0.)/(1.+dot(up,up)*.08);
+        illumination+=lightColor(c.z,.8+.4*m.y)*(.4+m.y*12.)*max(dot(n,normalize(up)),0.)/(1.+dot(up,up)*.08);
         vec3 l=a-lampPosition(a,id);
         illumination+=vec3(1.,.46,.16)*max(dot(n,normalize(-l)),.15)*3./(1.+dot(l,l)*.5);
         illumination+=tint*(.3+m.x*6.)*exp(-length(a.xz)*.065)*exp(-p.y*.12);
     }
     if(mat>9.5) {
         // Undo the final gamma curve so the projected video keeps its own colours.
-        vec2 videoUV=vec2(a.x/5.4+.5, 1.-(a.y-1.88125)/3.0375);
+        vec2 videoUV=screenUV(a,u_videoAspect);
+        if(any(lessThan(videoUV,vec2(0))) || any(greaterThan(videoUV,vec2(1)))) return vec3(0);
         return pow(texture(u_video,videoUV).rgb,vec3(1.28))*.95;
     }
     if(mat>8.5) {
         vec3 m=music(c.z);
-        return palette(id+.5*m.y)*(.4+16.*m.x+5.*m.y+4.*m.z);
+        return lightColor(c.z,-.8+.2*m.y)*(.4+16.*m.x+5.*m.y+4.*m.z);
     }
     if(mat>6.5) {
         vec3 m=c.z>=0.?music(c.z):vec3(0);
@@ -378,6 +442,7 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
         float prox=c.z>=0.?1.0-smoothstep(12.0,35.0,length(a.xz)):0.0;
         float react=(m.x*8.+m.y*5.+m.z*3.)*prox;
         vec3 emit=mat>7.5?vec3(1.,.72,.35):vec3(1.,.47,.16);
+        if(c.z>=0. && u_colors[int(c.z)].a>.5) emit=mix(emit,lightColor(c.z,0.),prox*.8);
         float ribs=mat<7.5?(.86+.14*cos(p.y*45.)):1.;
         return emit*(.7+react)*ribs;
     }
@@ -392,7 +457,8 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
 vec3 atmosphere(vec3 a,float slot) {
     vec3 m=music(slot);
     float id=stageId(slot);
-    vec3 tint=mix(vec3(1.,.48,.17),palette(id),.55);
+    vec3 tint=lightColor(slot,0.);
+    vec4 rhythm=u_rhythm[int(slot)];
     float pool=exp(-length(a.xz)*.12)*exp(-abs(a.y-1.)*.65);
     vec3 glow=tint*pool*(.002+m.x*.009);
     vec3 l=a-lampPosition(a,id);
@@ -400,13 +466,13 @@ vec3 atmosphere(vec3 a,float slot) {
     for(int i=0;i<2;i++) {
         float side=i==0?-1.:1.;
         vec3 source=vec3(side*4.5,4.7,-1.4);
-        vec3 dir=normalize(vec3(side*(.12+.4*m.y*u_motion),.2+.5*m.z*u_motion,1.));
+        vec3 dir=normalize(vec3(side*(.12+.4*m.y*u_motion)+rhythm.z,.2+.5*m.z*u_motion,1.));
         vec3 rel=a-source;
         float travel=dot(rel,dir), radial=length(rel-dir*travel);
         float beamT=max(travel,0.);
         float cone=1.-smoothstep(.09+beamT*.065,.15+beamT*.13,radial);
         float fade=smoothstep(0.,1.,travel)*exp(-max(travel,0.)*.06);
-        glow+=palette(id+side*.65)*cone*fade*(.004+m.x*.045+m.y*.015);
+        glow+=lightColor(slot,side*.65)*cone*fade*(.004+m.x*.045+m.y*.015)*(1.+rhythm.y*side*.55);
     }
     return glow;
 }

@@ -289,6 +289,8 @@ export function applyGpu(canvas, bytes, onContextEvent) {
             entry.video = vid;
             entry.w = vid.videoWidth; entry.h = vid.videoHeight;
           }
+          const program = currentEntry(st);
+          if (program) gl.uniform1f(uniformLoc(program, "u_videoAspect"), entry.h > 0 ? entry.w / entry.h : 16 / 9);
         } finally {
           gl.bindTexture(gl.TEXTURE_2D, binding);
         }

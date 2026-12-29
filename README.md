@@ -20,7 +20,7 @@ On macOS, if `wasm-ld` is not on your PATH:
 export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 ```
 
-- **Desktop:** WASD / arrows to walk; mouse to look; Q/E to turn; Escape or Pause for settings. Click the world to recapture the mouse. Drag to look when pointer lock is unavailable.
+- **Desktop:** WASD / arrows to walk; mouse to look; Q/E to turn; **Space to jump**; Escape or Pause for settings. Click the world to recapture the mouse. Drag to look when pointer lock is unavailable.
 - **Stage video:** within 30 m of a video stage, press **F** for fullscreen; **F** or **Escape** returns to the world.
 - **Touch:** left thumb pad to walk, drag the world with the other thumb to look.
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
@@ -38,8 +38,8 @@ Edit **`public/album.json`**, then rebuild:
   "title": "Somewhere, after dark",
   "artist": "Your artist name",
   "songs": [
-    { "title": "Always there", "file": "audio/always there.mp3", "video": "audio/always there.mp4" },
-    { "title": "Another clearing", "file": "music/another.mp3" },
+    { "title": "Always there", "file": "audio/always there.mp3", "video": "audio/always there.mp4", "style": "portal" },
+    { "title": "Another clearing", "file": "music/another.mp3", "style": "totems" },
     { "title": "A remote track", "file": "https://your-bucket.s3.amazonaws.com/track.mp3" }
   ]
 }
@@ -49,6 +49,22 @@ Each entry creates a stage, not a playlist item. There is no fixed song-count li
 
 The optional `video` uses the same source rules as `file` and **replaces it as the stage's audio source**. The same video element supplies the picture and soundtrack through the spatial mixer, so playback, pauses, and loops stay synchronized without a second audio player. Videos keep playing while you explore; approaching selects which one is displayed on its stage. Supply a video with an audio track—silent videos remain silent. Use a browser-compatible MP4 with its metadata at the start (`faststart`) for prompt streaming. Seeing uses a web MP4 retaining the original video's AAC soundtrack.
 
+### Stage styles
+
+Set a song's optional `"style"` to select its stage design:
+
+| Style | Design |
+| --- | --- |
+| `canopy` (default) | Timber poles and an elevated fabric sail roof |
+| `portal` | Open sky, a large timber frame, and an illuminated inner outline; videos fill its stage-wide opening |
+| `totems` | Open sky and six staggered timber columns with glowing caps |
+
+Seeing uses `portal` and Pollen uses `totems` as examples; other songs keep `canopy`. Styles change structure, not stage positions, walking boundaries, audio, video playback, or reactive lighting. Names are case-sensitive; unknown styles fail validation in both the build and the app.
+
+All styles use the same stage-wide video screen (11.23 × 6.23 local units) at the back of the stage. On `portal`, it fills the illuminated frame opening. The canopy clears the screen and the totems stand behind it. The picture is fitted without stretching or cropping; differing aspect ratios leave black bars.
+
+To create a song-specific design, register a name/ID in `style_id()` in `app/world.blood`, add its geometry branch in `stageShape()` in `app/art.blood`, and select that name in the song config. `paint()` packs styles in visible-stage order, so a design follows its song as you move. Keep geometry inside the existing stage footprint and 13.5-unit rendering bound; larger layouts also need collision, clearing, and culling changes. This selects code-defined designs, not arbitrary models or shaders embedded in JSON.
+
 **Sources are ordinary URLs**, not an S3-specific API:
 
 - `audio/name.mp3`: reads your supplied root `audio/` directory and copies that configured file into the build.
@@ -56,7 +72,40 @@ The optional `video` uses the same source rules as `file` and **replaces it as t
 - `https://…`: streamed directly by the browser, including S3/CDN and signed URLs. HTTPS sources are not downloaded by the build.
 - Cross-origin sources need CORS allowing the site's origin (`GET` / `HEAD`, and byte ranges for seeking). Signed URLs must remain valid for the listening session. The static config is public: never put AWS credentials in it.
 
-The six supplied MP3s are configured already. Source audio and generated builds are ignored by Git; deploy `dist/`, and keep your audio files backed up separately. Only use music you have permission to publish.
+The supplied media are configured already. Source audio/video and generated builds are ignored by Git; deploy `dist/`, and keep your media backed up separately. Only use music you have permission to publish.
+
+### Song timelines and palettes
+
+`base_color` is optional at song level and can be overridden by a section. Use a six-digit hexadecimal colour (`#RRGGBB`, case-insensitive). It anchors a three-colour palette: the base, an automatically derived neighbouring hue, and a complementary accent. Washes, beams and halos use different parts of the palette; the stage is not monochrome. This never tints the video itself.
+
+```json
+{
+  "title": "Always there",
+  "file": "audio/always there.mp3",
+  "base_color": "#F2AD6D",
+  "timeline": {
+    "bpm": 134,
+    "meter": [4, 4],
+    "beat_zero_seconds": 0,
+    "sections": [
+      { "beat": 0, "name": "Intro", "look": "ambient" },
+      { "beat": 288, "name": "Halftime Drop", "look": "halftime", "base_color": "#C489E8" },
+      { "beat": 416, "name": "Link", "look": "build" }
+    ]
+  }
+}
+```
+
+This is an excerpt; `public/album.json` contains the imported section lists.
+
+- Beats are **zero-based quarter notes**, not bar numbers or seconds. Sections must be strictly increasing; each lasts until the next section, or the media ends. A section without a colour uses the song's colour, not the previous section's override.
+- `beat_zero_seconds` is the signed media time at which arrangement beat 0 occurs. A positive value allows a lead-in; a negative value handles an export trimmed after arrangement beat 0. Set it to `null` (the default) to disable timeline scheduling while keeping audio-reactive lighting and the song palette.
+- `meter` defaults to `[4, 4]`; it controls bar-length alternation and eight-bar phrase changes. BPM must be positive and at most 400. This version supports constant BPM and meter.
+- `reactive` gives beat pulses and alternating, sweeping beams; `ambient` is a slow, softer wash; `sparse` pulses once per bar; `restrained` is quieter with two-beat pulses; `halftime` emphasizes every other beat; `build` raises intensity over its section.
+- Rhythmic effects **modulate the measured audio**, not replace it with a fake beat signal. Gentle disables the added pulses, alternation and sweep while retaining slow audio response and colour choices.
+- The clock comes from each audio/video element's actual playback position, then interpolates between samples. It follows pauses, seeking and looping, independently for every stage.
+
+The configured BPMs are **134, 100.0252, 135, 138, 78, 164** in album order. Colours and lighting looks are initial art direction. **All six offsets are provisionally 0, not calibrated against the final exports.** Sources and caveats are in [`docs/ableton-timelines.md`](docs/ableton-timelines.md).
 
 ## How the mix works
 
@@ -72,11 +121,12 @@ Full, unfiltered audio extends across a **30 m** clearing; beyond that the track
 
 Two cascaded high-pass filters per stage stay at **25 Hz throughout the 30 m clearing**, then rise smoothly to **500 Hz at 38 m**, removing bass faster than the gain fade so the low end never clashes during the handover. Equal-power panners track the listener's position and heading for stereo placement only; the tone is determined purely by physical distance, so facing a stage never changes the sound. Short parameter ramps prevent zipper noise. A master compressor catches overlapping peaks, but is not a substitute for sensible track mastering.
 
-Each stage measures its own **pre-distance-filter** bass, midrange, and treble. Bass drives its illuminated halo, light pools, and the lanterns and fairy lights nearest the stage; upper bands shift the stage's hue and sweep the coloured beams through the mist. The Reactive default uses a fast attack and soft release; Gentle takes about 1.2 seconds and keeps beams stationary. No microphone access, generated music, fake beat clock, or flashing strobe.
+Each stage measures its own **pre-distance-filter** bass, midrange, and treble. Bass drives its illuminated halo, light pools, and the lanterns and fairy lights nearest the stage; upper bands sweep the coloured beams through the mist. Optional musical timelines layer rhythmic patterns and section-specific palettes over that response. The Reactive default uses a fast attack and soft release; Gentle takes about 1.2 seconds and keeps beams stationary. No microphone access, generated music, fake beat clock, or flashing strobe.
 
 ## Code
 
 - `app/world.blood`: config validation, stage layout, collision checks, attenuation, bass filtering.
+- `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.
 - `app/app.blood`, `view.blood`, `exports.blood`: Blood state, movement, settings, blood-web views and WASM exports.
 - `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
 - `site/main.blood`: Blood static site build with blood-web's `web_build.Site`.
@@ -92,6 +142,8 @@ bun tests/platform.test.mjs
 bun tests/gpu.test.mjs
 python3 -m unittest discover -s tests -p '*_test.py'
 ```
+
+With the local preview running, `bun tests/browser-check.mjs` checks the shader geometry, style selection after moving between stages, video/fullscreen, audio, and touch controls in headless Chrome on macOS. It requires Bun and Google Chrome; screenshots are written to `target/`.
 
 ## Current limits
 

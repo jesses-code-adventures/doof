@@ -83,3 +83,25 @@ test "configuration accepts empty worlds and local or HTTPS user music but rejec
     let bad = try { let _ = parse_album("not json")?; false } catch { BadConfig { .. } => true }
     assert bad
 }
+
+test "stage styles default to canopy and accept only registered designs" {
+    let old = parse_album(r#"{"title":"Night","artist":"","songs":[{"title":"Old config"}]}"#)?
+    assert old.songs[0].style == "canopy"
+    assert style_id(old.songs[0].style) == .Some(0.0)
+    for style in ["canopy", "portal", "totems"] {
+        let raw = std.json.encode(Album { title: "Night", artist: "", songs: [Song { title: "One", style: style.clone() }] })
+        let album = parse_album(raw)?
+        assert album.songs[0].style == style
+        assert style_id(style) is .Some(_)
+    }
+    assert style_id("portal") == .Some(1.0)
+    assert style_id("totems") == .Some(2.0)
+    for style in ["", "Portal", "unknown"] {
+        let raw = std.json.encode(Album { title: "Night", artist: "", songs: [Song { title: "One", style: style.clone() }] })
+        let rejected = try { let _ = parse_album(raw)?; false } catch { BadConfig { message } => {
+            assert message.contains(style) && message.contains("One")
+            true
+        } }
+        assert rejected
+    }
+}

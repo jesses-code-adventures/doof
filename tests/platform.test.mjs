@@ -44,9 +44,9 @@ class Context {
 }
 const medias = [];
 globalThis.Audio = class extends EventTarget {
-  constructor() { super(); this.currentTime = 42; medias.push(this); }
-  play() { this.playing = true; return Promise.resolve(); }
-  pause() { this.playing = false; }
+  constructor() { super(); this.currentTime = 42; this.duration = 300; this.readyState = 4; this.paused = true; medias.push(this); }
+  play() { this.playing = true; this.paused = false; return Promise.resolve(); }
+  pause() { this.playing = false; this.paused = true; }
   load() {}
   setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
@@ -59,6 +59,8 @@ document.baseURI = "http://localhost:4173/";
 globalThis.location = new URL(document.baseURI);
 const canvas = new EventTarget();
 canvas.getContext = () => ({});
+let worldFocused = false;
+canvas.focus = () => { worldFocused = true; };
 const menu = new EventTarget();
 menu.open = false;
 menu.showModal = () => { menu.open = true; };
@@ -88,12 +90,15 @@ assert.ok(!video.muted, "video must supply audible sound through the mixer");
 assert.equal(audioContext.panners[0].panningModel, "equalpower");
 assert.equal(audioContext.panners[0].rolloffFactor, 0);
 const frame = {
-  kind: "frame", x: 24, z: 0, yaw: Math.PI / 2, volume: 0.3, muted: false, paused: false,
+  kind: "frame", x: 24, y: 1.72, z: 0, yaw: Math.PI / 2, volume: 0.3, muted: false, paused: false,
   voices: [{ gain: 0.25, cutoff: 375 }, { gain: 0, cutoff: 500 }, { gain: 0, cutoff: 500 }],
 };
 send(frame);
 assert.deepEqual(audioContext.filters.map((f) => f.frequency.value), [375, 375, 500, 500]);
 assert.equal(audioContext.listener.positionX.value, 24);
+assert.equal(audioContext.listener.positionY.value, 1.72);
+send({ ...frame, y: 2.7 });
+assert.equal(audioContext.listener.positionY.value, 2.7, "spatial listening height follows a jump");
 assert.ok(Math.abs(audioContext.listener.forwardX.value - 1) < 0.00001);
 const meters = JSON.parse(messages.findLast((m) => m[0] === "meters")[1]);
 assert.equal(meters.length, 9);
@@ -101,7 +106,19 @@ assert.ok(meters[0] > 0);
 assert.ok(meters[3] > 0, "distant stages still react to their own music");
 assert.ok(meters[0] > meters[3], "stages must not share another track's lighting signal");
 assert.deepEqual(meters.slice(6), [0, 0, 0]);
+const clocks = () => JSON.parse(messages.findLast((m) => m[0] === "clocks")[1]);
+assert.deepEqual(clocks(), [
+  { seconds: 42, duration: 300, playing: true },
+  { seconds: 42, duration: 300, playing: true },
+  { seconds: 0, duration: 0, playing: false },
+]);
+video.currentTime = 0.2; video.seeking = true; audioContext.currentTime = 0.1;
+send(frame);
+assert.equal(clocks()[0].seconds, 0.2, "clock follows the media after a seek or loop, not AudioContext time");
+assert.equal(clocks()[0].playing, false, "do not extrapolate through an in-progress seek");
+video.currentTime = 42; video.seeking = false; audioContext.currentTime = 0.2;
 send({ ...frame, paused: true });
+assert.ok(clocks().every(c => !c.playing), "paused media clocks must freeze");
 assert.ok(menu.open);
 assert.ok(medias.every((m) => !m.playing && m.currentTime === 42));
 send({ kind: "start" });
@@ -128,8 +145,15 @@ assert.equal(fullscreenRequests, 1, "fullscreen must be requested inside the nat
 assert.equal(messages.at(-1)[1], "1");
 pressF(true);
 assert.equal(fullscreenRequests, 1, "holding F must not toggle repeatedly");
+const beforeExit = messages.length;
 pressF();
 assert.equal(document.fullscreenElement, null);
+assert.ok(!messages.slice(beforeExit).some(([event, data]) => event === "fullscreen" && data === "0"),
+  "fullscreen state must not be cleared before the native exit event");
+document.dispatchEvent(new Event("fullscreenchange"));
+assert.deepEqual(messages.slice(-2), [["lock", "0"], ["fullscreen", "0"]],
+  "clear stale mouse capture before leaving fullscreen so its release cannot open the pause menu");
+assert.ok(worldFocused && !menu.open && video.playing, "F exit returns focus to the playing world");
 send({ kind: "video", visible: false });
 assert.ok(video.playing, "hiding the screen must keep the music playing");
 pressF();

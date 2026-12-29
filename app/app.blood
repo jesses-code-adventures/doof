@@ -1,10 +1,14 @@
 namespace bush
 
+pub const EYE_HEIGHT: f32 = 1.72
+
 pub struct State {
     pub album: Album
     pub stages: Vec<Stage> = []
     pub paths: Vec<Trail> = []
     pub pos: Point = Point { x: 0.0, z: 18.0 }
+    pub jump_height: f32 = 0.0
+    pub jump_velocity: f32 = 0.0
     pub yaw: f32 = 0.0
     pub pitch: f32 = 0.05
     pub width: f32 = 1280.0
@@ -47,6 +51,7 @@ pub struct State {
     pub error: str = ""
     pub meters: Vec<f32> = []
     pub target_meters: Vec<f32> = []
+    pub clocks: Vec<MediaClock> = []
     pub tree_x: f32 = 1000000.0
     pub tree_z: f32 = 1000000.0
 }
@@ -61,7 +66,8 @@ pub fn new_state(raw: str) -> State {
     let stages = layout(a.songs.len())
     let paths = trails(stages)
     let meters = Vec.filled<f32>(a.songs.len() * 3u64, 0.0)
-    State { album: move a, stages: move stages, paths: move paths, meters: meters.clone(), target_meters: move meters }
+    let clocks = Vec.filled<MediaClock>(a.songs.len(), MediaClock {})
+    State { album: move a, stages: move stages, paths: move paths, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
 }
 
 @derive(std.Json)
@@ -78,6 +84,7 @@ pub struct Voice { pub gain: f32, pub cutoff: f32 }
 pub struct SoundFrame {
     pub kind: str = "frame"
     pub x: f32
+    pub y: f32
     pub z: f32
     pub yaw: f32
     pub volume: f32
@@ -116,7 +123,7 @@ pub fn sound(s: State, mut cmds: web.Cmds<Msg>) {
         voices.push(Voice { gain: stage_gain(d), cutoff: bass_cutoff(d) })
     }
     cmds.port("platform", std.json.encode(SoundFrame {
-        x: s.pos.x, z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
+        x: s.pos.x, y: EYE_HEIGHT + s.jump_height, z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
         paused: s.paused || s.hidden, voices: move voices,
     }))
 }
@@ -168,6 +175,7 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -
         .Visit(i) => {
             if i < s.album.songs.len() {
                 s.pos = front(s.stages[i], 12.0 * s.stages[i].scale)
+                s.jump_height = 0.0; s.jump_velocity = 0.0
                 s.yaw = s.stages[i].yaw; s.pitch = 0.05
                 update_hud(mut s)
                 enter(mut s, mut cmds)
@@ -239,6 +247,10 @@ pub fn walk(mut s: State, dt: f32) {
     let pz = Point { x: s.pos.x, z: s.pos.z + dz }
     if walkable(pz, s.stages, s.paths) { s.pos.z = pz.z }
     s.yaw += ((if s.turn_right { 1.0 } else { 0.0 }) - (if s.turn_left { 1.0 } else { 0.0 })) * dt * 1.3
+    let gravity = 14.0
+    s.jump_height = std.f32.max(0.0, s.jump_height + s.jump_velocity * dt - gravity * dt * dt * 0.5)
+    s.jump_velocity -= gravity * dt
+    if s.jump_height == 0.0 && s.jump_velocity < 0.0 { s.jump_velocity = 0.0 }
 }
 
 pub fn wake(mut s: State, mut cmds: web.Cmds<Msg>) {
@@ -299,6 +311,15 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         }
         let dt = std.f32.min(0.05, std.f32.max(0.0, f.dt_ms.to_f32() / 1000.0))
         if !s.paused {
+            for clock in mut s.clocks {
+                if clock.playing {
+                    // Media time uses real elapsed time, not the capped walking timestep.
+                    clock.seconds += std.f32.max(0.0, f.dt_ms.to_f32() / 1000.0)
+                    if clock.duration > 0.0 { clock.seconds -= std.f32.floor(clock.seconds / clock.duration) * clock.duration }
+                }
+            }
+        }
+        if !s.paused {
             if !s.reduced { s.time += dt }
             s.cloud_time += dt * (if s.reduced { 0.2 } else { 1.0 })
         }
@@ -327,6 +348,11 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             "KeyD" | "d" | "D" | "ArrowRight" => s.right = down,
             "KeyQ" | "q" | "Q" => s.turn_left = down,
             "KeyE" | "e" | "E" => s.turn_right = down,
+            "Space" | " " => {
+                if down && !k.repeat && s.entered && !s.fullscreen && s.jump_height == 0.0 && s.jump_velocity == 0.0 {
+                    s.jump_velocity = 5.4
+                }
+            },
             "KeyF" | "f" | "F" => {
                 if down && !k.repeat && s.screen_stage is .Some(_) {
                     set_fullscreen(mut s, !s.fullscreen, mut cmds)
@@ -368,6 +394,14 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             s.fullscreen = p.data == "1"; return false
         } else if p.event == "error" {
             s.error = p.data.clone(); return true
+        } else if p.event == "clocks" {
+            let clocks = std.json.decode<Vec<MediaClock>>(p.data) catch { std.json.Bad { .. } => return false }
+            if clocks.len() != s.clocks.len() { return false }
+            for clock in clocks {
+                if !std.f32.is_finite(clock.seconds) || !std.f32.is_finite(clock.duration) ||
+                    clock.seconds < 0.0 || clock.duration < 0.0 { return false }
+            }
+            s.clocks = move clocks
         } else if p.event == "meters" {
             let m = std.json.decode<Vec<f32>>(p.data) catch { std.json.Bad { .. } => return false }
             if m.len() == s.album.songs.len() * 3u64 {

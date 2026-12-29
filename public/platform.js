@@ -95,8 +95,8 @@ function lock(rig) {
 }
 
 function fullscreen(rig, on) {
-  rig.ctx.push("fullscreen", on ? "1" : "0");
   if (on) {
+    rig.ctx.push("fullscreen", "1");
     rig.videoEl.requestFullscreen().catch(() => rig.ctx.push("fullscreen", "0"));
   } else if (document.fullscreenElement === rig.videoEl) {
     document.exitFullscreen().catch(() => rig.ctx.push("fullscreen", "1"));
@@ -116,8 +116,14 @@ const hook = {
       ctx.push("lock", document.pointerLockElement === canvas ? "1" : "0");
     }, { signal });
     document.addEventListener("fullscreenchange", () => {
-      ctx.push("fullscreen", document.fullscreenElement === rig.videoEl ? "1" : "0");
-      if (!document.fullscreenElement && !rig.paused) lock(rig);
+      const active = !!rig.videoEl && document.fullscreenElement === rig.videoEl;
+      // Clear old mouse capture before ending fullscreen; its release is not a pause gesture.
+      if (!active) ctx.push("lock", "0");
+      ctx.push("fullscreen", active ? "1" : "0");
+      if (!document.fullscreenElement && !rig.paused) {
+        canvas.focus({ preventScroll: true });
+        lock(rig);
+      }
     }, { signal });
     document.addEventListener("mousemove", (ev) => {
       if (document.pointerLockElement === canvas && !rig.paused)
@@ -227,7 +233,7 @@ const hook = {
       else if (changed && rig.started) play(rig);
       const now = rig.audio.currentTime;
       smooth(rig.master.gain, msg.muted || msg.paused ? 0 : msg.volume, now);
-      setPosition(rig.audio.listener, msg.x, 1.7, msg.z, now);
+      setPosition(rig.audio.listener, msg.x, msg.y, msg.z, now);
       const listener = rig.audio.listener;
       const fx = Math.sin(msg.yaw), fz = -Math.cos(msg.yaw);
       if (listener.forwardX) {
@@ -237,6 +243,11 @@ const hook = {
       // Audio analysis is inherently ~12 Hz; don't re-encode/re-decode spectrum every rAF.
       if (now - (rig.lastMetersAt ?? -1) < 0.08) return;
       rig.lastMetersAt = now;
+      rig.ctx.push("clocks", JSON.stringify(rig.tracks.map(({ media }) => ({
+        seconds: media && Number.isFinite(media.currentTime) ? media.currentTime : 0,
+        duration: media && Number.isFinite(media.duration) ? media.duration : 0,
+        playing: !!media && !rig.paused && !media.paused && !media.seeking && media.readyState >= 3,
+      }))));
       const levels = [];
       for (let i = 0; i < rig.tracks.length; i++) {
         const track = rig.tracks[i], voice = msg.voices[i];

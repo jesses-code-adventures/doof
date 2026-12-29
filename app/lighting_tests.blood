@@ -1,0 +1,79 @@
+namespace bush
+
+test "hex colours are strict and generate a distinct neighbouring hue" {
+    assert color_rgb("#Ff0080") == .Some(Rgb { r: 1.0, g: 0.0, b: 128.0 / 255.0 })
+    for color in ["red", "#fff", "#12345678", "#gg0000", "123456", ""] {
+        assert color_rgb(color) is .None
+    }
+    let a = analogous(Rgb { r: 1.0, g: 0.0, b: 0.0 })
+    assert a.r > 0.9 && a.g > 0.3 && a.b == 0.0
+}
+
+test "section colour overrides revert to the song palette at the next section" {
+    let album = parse_album(r##"{"title":"Night","artist":"","songs":[{
+        "title":"One","base_color":"#ff0000","timeline":{"bpm":120,"beat_zero_seconds":1,"sections":[
+            {"beat":0,"name":"Intro","look":"ambient"},
+            {"beat":4,"name":"Drop","base_color":"#0000ff"},
+            {"beat":8,"name":"Return"}
+        ]}}]}"##)?
+    let song = album.songs[0]
+    let before = song_cue(song, MediaClock { seconds: 0.5, duration: 30.0 })
+    assert before.pulse == 0.0 && before.color == color_rgb("#ff0000")
+    let intro = song_cue(song, MediaClock { seconds: 1.0, duration: 30.0 })
+    assert intro.energy == 0.35 && intro.color == color_rgb("#ff0000")
+    let drop = song_cue(song, MediaClock { seconds: 3.0, duration: 30.0 })
+    assert drop.color == color_rgb("#0000ff")
+    let returned = song_cue(song, MediaClock { seconds: 5.0, duration: 30.0 })
+    assert returned.color == color_rgb("#ff0000")
+}
+
+test "unmapped timelines preserve FFT reactivity and the song base colour" {
+    let album = parse_album(r##"{"title":"Night","artist":"","songs":[{
+        "title":"One","base_color":"#77b8d6","timeline":{"bpm":100.0252,"beat_zero_seconds":null,
+        "sections":[{"beat":0,"name":"Intro","base_color":"#ffffff"}]}}]}"##)?
+    let cue = song_cue(album.songs[0], MediaClock { seconds: 200.0 })
+    assert cue.color == color_rgb("#77b8d6")
+    assert cue.pulse == 0.0 && cue.side == 0.0 && cue.sweep == 0.0 && cue.energy == 1.0
+}
+
+test "beat periods, meter and build progress use media position" {
+    let song = Song { title: "One", timeline: .Some(Timeline {
+        bpm: 120.0, meter: [6u32, 8u32], beat_zero_seconds: .Some(0.0),
+        sections: [Section { beat: 0.0, name: "Build", look: "build" }, Section { beat: 8.0, name: "Drop", look: "halftime" }],
+    }) }
+    let start = song_cue(song, MediaClock { seconds: 0.0, duration: 10.0 })
+    let halfway = song_cue(song, MediaClock { seconds: 2.0, duration: 10.0 })
+    assert start.energy == 0.4 && halfway.energy > 0.89 && halfway.energy < 0.91
+    let offbeat = song_cue(song, MediaClock { seconds: 0.25, duration: 10.0 })
+    assert start.pulse > 0.99 && offbeat.pulse < 0.001
+    let half_drop = song_cue(song, MediaClock { seconds: 4.5, duration: 10.0 })
+    assert half_drop.pulse < 0.001
+    // Six eighth notes are three quarter-note beats: alternate sides after 1.5 seconds.
+    let next_bar = song_cue(song, MediaClock { seconds: 1.5, duration: 10.0 })
+    assert start.side > 0.99 && next_bar.side < -0.99
+    let looped = song_cue(song, MediaClock { seconds: 0.0, duration: 10.0 })
+    assert looped.pulse == start.pulse && looped.energy == start.energy
+}
+
+test "timeline validation rejects malformed timing and lighting data" {
+    for song_json in [
+        r#"{"title":"One","timeline":{"bpm":0}}"#,
+        r#"{"title":"One","timeline":{"bpm":401}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"meter":[]}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"meter":[4,3]}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"meter":[0,4]}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"sections":[{"beat":-1,"name":"Bad"}]}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"sections":[{"beat":0,"name":"A"},{"beat":0,"name":"B"}]}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"sections":[{"beat":2,"name":"A"},{"beat":1,"name":"B"}]}}"#,
+        r#"{"title":"One","timeline":{"bpm":120,"sections":[{"beat":0,"name":"A","look":"unknown"}]}}"#,
+        r##"{"title":"One","base_color":"#zz0000"}"##,
+        r#"{"title":"One","timeline":{"bpm":120,"sections":[{"beat":0,"name":"A","base_color":"blue"}]}}"#,
+    ] {
+        let raw = r#"{"title":"Night","artist":"","songs":["#
+        raw.push(song_json); raw.push("]}")
+        let rejected = try { let _ = parse_album(raw)?; false } catch { BadConfig { .. } => true }
+        assert rejected
+    }
+    let legacy = parse_album(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)?
+    assert legacy.songs[0].timeline is .None && legacy.songs[0].base_color is .None
+}

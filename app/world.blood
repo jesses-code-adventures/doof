@@ -10,6 +10,25 @@ pub struct Song {
     pub title: str
     pub file: str = ""
     pub video: str = ""
+    pub style: str = "canopy"
+    pub base_color: Option<str> = .None
+    pub timeline: Option<Timeline> = .None
+}
+
+@derive(std.Json)
+pub struct Timeline {
+    pub bpm: f32
+    pub meter: Vec<u32> = [4u32, 4u32]
+    pub beat_zero_seconds: Option<f32> = .None
+    pub sections: Vec<Section> = []
+}
+
+@derive(std.Json)
+pub struct Section {
+    pub beat: f32
+    pub name: str
+    pub look: str = "reactive"
+    pub base_color: Option<str> = .None
 }
 
 @derive(std.Json)
@@ -38,8 +57,53 @@ pub fn parse_album(raw: str) -> Album fails { BadConfig } {
         if !valid_source(song.video) {
             fail BadConfig { message: "Song videos must be relative media paths or HTTPS URLs." }
         }
+        if style_id(song.style) is .None {
+            fail BadConfig { message: "Unknown stage style '${song.style}' for '${song.title}'. Choose canopy, portal, or totems." }
+        }
+        if song.base_color is .Some(color) && color_rgb(color) is .None {
+            fail BadConfig { message: "base_color for '${song.title}' must be #RRGGBB." }
+        }
+        if song.timeline is .Some(t) {
+            if !std.f32.is_finite(t.bpm) || t.bpm <= 0.0 || t.bpm > 400.0 {
+                fail BadConfig { message: "Timeline BPM for '${song.title}' must be greater than 0 and at most 400." }
+            }
+            if t.meter.len() != 2u64 || t.meter[0] == 0u32 || t.meter[0] > 32u32 {
+                fail BadConfig { message: "Timeline meter for '${song.title}' must be [numerator, denominator]." }
+            }
+            let d = t.meter[1]
+            if d != 1u32 && d != 2u32 && d != 4u32 && d != 8u32 && d != 16u32 && d != 32u32 && d != 64u32 {
+                fail BadConfig { message: "Timeline meter denominator for '${song.title}' must be a power of two from 1 to 64." }
+            }
+            if t.beat_zero_seconds is .Some(offset) && !std.f32.is_finite(offset) {
+                fail BadConfig { message: "beat_zero_seconds for '${song.title}' must be finite or null." }
+            }
+            let previous = -1.0
+            for section in t.sections {
+                if !std.f32.is_finite(section.beat) || section.beat < 0.0 || section.beat <= previous ||
+                    section.name.trim().is_empty() || section.name.len() > 200u64 {
+                    fail BadConfig { message: "Sections for '${song.title}' need names and strictly increasing, nonnegative beats." }
+                }
+                if !valid_look(section.look) {
+                    fail BadConfig { message: "Unknown lighting look '${section.look}' for '${song.title}'." }
+                }
+                if section.base_color is .Some(color) && color_rgb(color) is .None {
+                    fail BadConfig { message: "Section base_color for '${song.title}' must be #RRGGBB." }
+                }
+                previous = section.beat
+            }
+        }
     }
     a
+}
+
+// IDs match the structure branches in app/art.blood.
+pub fn style_id(style: str) -> Option<f32> {
+    match style {
+        "canopy" => .Some(0.0),
+        "portal" => .Some(1.0),
+        "totems" => .Some(2.0),
+        _ => .None,
+    }
 }
 
 pub fn is_remote(file: str) -> bool { file.starts_with("https://") }

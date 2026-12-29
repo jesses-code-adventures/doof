@@ -1,0 +1,93 @@
+namespace bush
+
+@derive(Copy, Eq)
+pub struct Rgb { pub r: f32, pub g: f32, pub b: f32 }
+
+pub fn analogous(color: Rgb) -> Rgb {
+    // Rotate 30 degrees around the grey axis; complementary light is derived in the shader.
+    Rgb {
+        r: std.f32.min(1.0, std.f32.max(0.0, color.r * 0.9106836 - color.g * 0.2440169 + color.b / 3.0)),
+        g: std.f32.min(1.0, std.f32.max(0.0, color.r / 3.0 + color.g * 0.9106836 - color.b * 0.2440169)),
+        b: std.f32.min(1.0, std.f32.max(0.0, -color.r * 0.2440169 + color.g / 3.0 + color.b * 0.9106836)),
+    }
+}
+
+pub fn color_rgb(color: str) -> Option<Rgb> {
+    if color.len() != 7u64 || !color.starts_with("#") { return .None }
+    let n = 0u32
+    for i in 1u64..7u64 {
+        let b = color.byte(i)
+        let digit = if b >= 48u8 && b <= 57u8 { (b - 48u8).to_u32() }
+            else if b >= 65u8 && b <= 70u8 { (b - 55u8).to_u32() }
+            else if b >= 97u8 && b <= 102u8 { (b - 87u8).to_u32() }
+            else { return .None }
+        n = n * 16u32 + digit
+    }
+    .Some(Rgb { r: (n / 65536u32).to_f32() / 255.0,
+                g: (n / 256u32 % 256u32).to_f32() / 255.0,
+                b: (n % 256u32).to_f32() / 255.0 })
+}
+
+pub fn valid_look(look: str) -> bool {
+    match look {
+        "reactive" | "ambient" | "sparse" | "restrained" | "halftime" | "build" => true,
+        _ => false,
+    }
+}
+
+@derive(Copy, std.Json)
+pub struct MediaClock { pub seconds: f32 = 0.0, pub duration: f32 = 0.0, pub playing: bool = false }
+
+@derive(Copy)
+pub struct LightCue {
+    pub color: Option<Rgb> = .None
+    pub pulse: f32 = 0.0
+    pub side: f32 = 0.0
+    pub sweep: f32 = 0.0
+    pub energy: f32 = 1.0
+}
+
+pub fn song_cue(song: Song, clock: MediaClock) -> LightCue {
+    let cue = LightCue {}
+    if song.base_color is .Some(color) { cue.color = color_rgb(color) }
+    let .Some(t) = song.timeline else { return cue }
+    let .Some(offset) = t.beat_zero_seconds else { return cue }
+    let beat = (clock.seconds - offset) * t.bpm / 60.0
+    if !std.f32.is_finite(beat) || beat < 0.0 { return cue }
+    let look = "reactive"
+    let start = 0.0
+    let end = (clock.duration - offset) * t.bpm / 60.0
+    let base_color = cue.color
+    for i in 0..t.sections.len() {
+        let section = t.sections[i]
+        if section.beat > beat { break }
+        look = section.look.clone()
+        start = section.beat
+        end = if i + 1u64 < t.sections.len() { t.sections[i + 1u64].beat } else { (clock.duration - offset) * t.bpm / 60.0 }
+        // Overrides belong to one section, not all following sections.
+        cue.color = match section.base_color { .Some(c) => color_rgb(c), .None => base_color }
+    }
+    let bar = t.meter[0].to_f32() * 4.0 / t.meter[1].to_f32()
+    let progress = if end > start { std.f32.min(1.0, std.f32.max(0.0, (beat - start) / (end - start))) } else { 0.0 }
+    let period = match look {
+        "ambient" => bar * 2.0,
+        "sparse" => bar,
+        "restrained" | "halftime" => 2.0,
+        _ => 1.0,
+    }
+    cue.energy = match look {
+        "ambient" => 0.35,
+        "sparse" => 0.65,
+        "restrained" => 0.45,
+        "build" => 0.4 + progress,
+        _ => 1.0,
+    }
+    let phase = beat / period - std.f32.floor(beat / period)
+    let wave = 0.5 + 0.5 * std.f32.cos(phase * std.f32.PI * 2.0)
+    cue.pulse = wave * wave * wave
+    let phrase = std.f32.floor(beat / (bar * 8.0))
+    let direction = if phrase - std.f32.floor(phrase / 2.0) * 2.0 < 1.0 { 1.0 } else { -1.0 }
+    cue.side = std.f32.cos(beat / bar * std.f32.PI) * direction
+    cue.sweep = std.f32.sin(beat / (bar * 4.0) * std.f32.PI * 2.0) * 0.3 * direction
+    cue
+}

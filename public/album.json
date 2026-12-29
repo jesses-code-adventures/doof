@@ -2,11 +2,67 @@
   "title": "Somewhere, after dark",
   "artist": "",
   "songs": [
-    { "title": "Always there", "file": "audio/always there.mp3" },
-    { "title": "Call me", "file": "audio/call me.mp3" },
-    { "title": "Living hell remix", "file": "audio/living hell remix.mp3" },
-    { "title": "Pollen", "file": "audio/pollen.mp3" },
-    { "title": "Seeing", "file": "audio/seeing.mp3", "video": "audio/seeing video.av.web.mp4" },
-    { "title": "Things change", "file": "audio/things change.mp3" }
+    {
+      "title": "Always there", "file": "audio/always there.mp3", "base_color": "#F2AD6D",
+      "timeline": {
+        "bpm": 134, "meter": [4, 4], "beat_zero_seconds": 0,
+        "sections": [
+          { "beat": 0, "name": "Intro", "look": "ambient" },
+          { "beat": 64, "name": "Break", "look": "sparse" },
+          { "beat": 160, "name": "Clearout", "look": "restrained" },
+          { "beat": 288, "name": "Halftime Drop", "look": "halftime", "base_color": "#C489E8" },
+          { "beat": 416, "name": "Link", "look": "build" },
+          { "beat": 448, "name": "Chorus", "look": "reactive", "base_color": "#FFD68A" },
+          { "beat": 512, "name": "Chorus B", "look": "reactive" },
+          { "beat": 576, "name": "Outro", "look": "ambient" }
+        ]
+      }
+    },
+    {
+      "title": "Call me", "file": "audio/call me.mp3", "base_color": "#77B8D6",
+      "timeline": {
+        "bpm": 100.0252, "meter": [4, 4], "beat_zero_seconds": 0,
+        "sections": [
+          { "beat": 8, "name": "Intro", "look": "ambient" },
+          { "beat": 32, "name": "Toms In", "look": "sparse" },
+          { "beat": 48, "name": "Wub In", "look": "reactive" },
+          { "beat": 64, "name": "Drums Out", "look": "restrained", "base_color": "#6D99D4" },
+          { "beat": 80, "name": "Start build", "look": "build" },
+          { "beat": 96, "name": "Deep kick in", "look": "reactive" },
+          { "beat": 132, "name": "Groove In", "look": "reactive" },
+          { "beat": 144, "name": "Vox Riff", "look": "restrained" },
+          { "beat": 176, "name": "Bass In", "look": "reactive", "base_color": "#A58CDE" },
+          { "beat": 208, "name": "Viola Stacks", "look": "ambient" },
+          { "beat": 240, "name": "High Harms", "look": "build" },
+          { "beat": 272, "name": "Outro", "look": "ambient" }
+        ]
+      }
+    },
+    {
+      "title": "Living hell remix", "file": "audio/living hell remix.mp3", "base_color": "#D66A8A",
+      "timeline": { "bpm": 135, "meter": [4, 4], "beat_zero_seconds": 0 }
+    },
+    {
+      "title": "Pollen", "file": "audio/pollen.mp3", "style": "totems", "base_color": "#B6D77A",
+      "timeline": { "bpm": 138, "meter": [4, 4], "beat_zero_seconds": 0 }
+    },
+    {
+      "title": "Seeing", "file": "audio/seeing.mp3", "video": "audio/seeing video.av.web.mp4", "style": "portal", "base_color": "#9B8DE0",
+      "timeline": {
+        "bpm": 78, "meter": [4, 4], "beat_zero_seconds": 0,
+        "sections": [
+          { "beat": 0, "name": "a", "look": "ambient" },
+          { "beat": 64, "name": "A", "look": "reactive" },
+          { "beat": 110, "name": "b", "look": "sparse" },
+          { "beat": 116.77333343739593, "name": "a", "look": "ambient" },
+          { "beat": 152, "name": "B", "look": "reactive", "base_color": "#C888C8" },
+          { "beat": 200, "name": "vox in", "look": "restrained" }
+        ]
+      }
+    },
+    {
+      "title": "Things change", "file": "audio/things change.mp3", "base_color": "#E99065",
+      "timeline": { "bpm": 164, "meter": [4, 4], "beat_zero_seconds": 0 }
+    }
   ]
 }
