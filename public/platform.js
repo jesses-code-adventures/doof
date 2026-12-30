@@ -164,7 +164,8 @@ const hook = {
         ev.preventDefault();
     }, { signal });
     try {
-      if (!canvas.getContext("webgl2", { antialias: false, depth: false, premultipliedAlpha: true }))
+      // This check creates the context; its immutable depth setting must match the renderer.
+      if (!canvas.getContext("webgl2", { antialias: false, depth: true, premultipliedAlpha: true }))
         ctx.push("gpu-error", "This world needs WebGL2. Enable hardware acceleration or try a recent browser.");
     } catch {
       ctx.push("gpu-error", "WebGL2 could not start. Try a browser with hardware acceleration enabled.");

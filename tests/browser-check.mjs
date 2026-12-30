@@ -122,6 +122,9 @@ run: try {
   let image;
   if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
+  const canvasDepth = await evaluate("(() => {const gl=world.getContext('webgl2');return {requested:gl.getContextAttributes().depth,bits:gl.getParameter(gl.DEPTH_BITS),enabled:gl.isEnabled(gl.DEPTH_TEST)}})()");
+  assert.ok(canvasDepth.requested && canvasDepth.bits > 0 && canvasDepth.enabled,
+    `the real canvas must have a depth buffer, not just the offscreen test target: ${JSON.stringify(canvasDepth)}`);
   const passes = await evaluate("__renderPasses");
   assert.deepEqual(passes.map(p => [p.near, p.offscreen]), [[0, true], [1, false]]);
   assert.deepEqual(passes[1].viewport, [0, 0, ...passes[1].canvas], "nearby geometry must keep its own high-resolution pass");

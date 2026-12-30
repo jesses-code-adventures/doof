@@ -97,7 +97,37 @@ export function actorRenderProbe() {
     const pixel = new Uint8Array(4);
     gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const overlapping = pixel.every((v, i) => v === front[(32 * 64 + 32) * 4 + i]);
-    return { visible, occluded, rotated, behind, insideBounds, animated, overlapping, noGlErrors: gl.getError() === 0 };
+    // An offscreen depth attachment can hide a depthless real canvas.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const sampleCanvas = (actors, clearDepth = 1) => {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(actors));
+      gl.clearDepth(clearDepth); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, actors.length / 8);
+      const rgba = new Uint8Array(4);
+      gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      return rgba;
+    };
+    const dancer = [0, 0, 0, 1.15, .2, 2, 0, 0];
+    const dancerPixel = sampleCanvas(dancer);
+    let canvasCrowdOcclusion = dancerPixel[3] === 255, canvasSceneOcclusion = true;
+    const rearActors = [
+      [0, -2, 0, 1, .8, 3, .25, 0],       // Walker.
+      [0, -2, .7, 1, .8, 1, .35, 1],     // Dragon staff.
+      [0, -2, -.4, 1, .8, 1, .65, 2],    // Poi.
+      [0, -2, 1.2, 1.3, .8, 3, .4, 0],  // Different actor scale.
+    ];
+    for (const actor of rearActors) {
+      canvasCrowdOcclusion &&= sampleCanvas(actor)[3] === 255;
+      for (const pair of [dancer.concat(actor), actor.concat(dancer)]) {
+        const actual = sampleCanvas(pair);
+        canvasCrowdOcclusion &&= actual.every((v, i) => v === dancerPixel[i]);
+      }
+      canvasSceneOcclusion &&= sampleCanvas(actor, .01).every(v => v === 0);
+    }
+    return {
+      visible, occluded, rotated, behind, insideBounds, animated, overlapping,
+      canvasCrowdOcclusion, canvasSceneOcclusion, noGlErrors: gl.getError() === 0,
+    };
   } finally {
     gl.useProgram(program);
     gl.uniform2fv(gl.getUniformLocation(program, names[0]), values[0]);
@@ -110,6 +140,7 @@ export function actorRenderProbe() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, saved.fbo); gl.viewport(...saved.viewport); gl.useProgram(saved.program);
     gl.deleteFramebuffer(fbo); gl.deleteRenderbuffer(depth); gl.deleteTexture(texture);
     gl.deleteVertexArray(vao); gl.deleteBuffer(buffer);
+    window.__replayFrame();
   }
 }
 

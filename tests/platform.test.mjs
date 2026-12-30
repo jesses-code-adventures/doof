@@ -60,7 +60,8 @@ document.hasFocus = () => focused;
 document.baseURI = "http://localhost:4173/";
 globalThis.location = new URL(document.baseURI);
 const canvas = new EventTarget();
-canvas.getContext = () => ({});
+let contextRequest;
+canvas.getContext = (kind, options) => { contextRequest = { kind, options }; return {}; };
 let worldFocused = false;
 canvas.focus = () => { worldFocused = true; };
 const menu = new EventTarget();
@@ -76,6 +77,10 @@ document.exitFullscreen = () => { document.fullscreenElement = null; return Prom
 el.querySelector = (q) => q === "#world" ? canvas : q === "#stage-video-0" ? video : menu;
 const messages = [];
 hook.mounted(el, { push: (...args) => messages.push(args) });
+assert.deepEqual(contextRequest, {
+  kind: "webgl2",
+  options: { antialias: false, depth: true, premultipliedAlpha: true },
+}, "the startup capability check must not create a depthless context before the renderer");
 const send = (value) => hook.onPort(el, JSON.stringify(value));
 send({ kind: "configure", stages: [
   { title: "Local", file: "audio/always there.mp3", video: "audio/video.mp4", x: 0, z: 0 },
