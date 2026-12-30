@@ -174,7 +174,13 @@ This is an excerpt; `public/album.json` contains the imported section lists.
 
 `crowd` accepts **`seated`**, **`swaying`** (the half-standing, half-dancing shuffle; default), or **`dancing`**. Set it on a song and optionally override it on individual sections, exactly like `base_color`: the next section without an override returns to the song setting. Unmapped timelines use the song setting.
 
-Each stage has up to 24 people in colourful patterned outfits, oversized hats, horns, goggles and glowing doofsticks, plus a dragon-staff spinner and a poi spinner at the sides where space permits. Props glow without fire or strobing. People keep their places when the pose changes; seated people breathe, shift and fidget too. Crowds are **always animated**, with no motion setting or opt-in. Motion runs at the stage's BPM even if its media is buffering, and freezes only when the experience is paused or hidden. Other scenery still respects system Reduce Motion. A central aisle and setbacks from the lantern trails preserve the thoroughfares; people have simple collision footprints.
+Each stage has up to 24 people plus a dragon-staff spinner and a poi spinner at the sides where space permits. [Eight outfit archetypes](docs/crowd-references.md), informed by Dragon Dreaming and Earthcore photographs, mix practical camping clothes, printed shirts, flares, dark layers, ponchos, shorts and capes with the original silly onesie. Doofsticks glow, but only poi performers carry poi; props use neither fire nor strobing.
+
+Seated people breathe, shift and fidget; dancers lift, step and shuffle their feet. Some spectators periodically leave their places, walk the lantern trails to a neighbouring stage, hang out there using its current crowd mode, and later return. Walking routes go around stage structures and keep gaps through the audience; spinners stay at their stations. Walkers are nonblocking so they cannot trap the player on a trail.
+
+Other people gather in small conversation groups just off the trail midpoints, sitting and standing, facing each other. These groups are fixed on the path rather than travelling.
+
+Crowds are **always animated**, with no motion setting or opt-in. Motion continues if media is buffering and freezes when the experience is paused or hidden. Other scenery still respects system Reduce Motion. A central aisle and trail setbacks preserve the thoroughfares.
 
 - Beats are **zero-based quarter notes**, not bar numbers or seconds. Sections must be strictly increasing; each lasts until the next section, or the media ends. A section without a colour uses the song's colour, not the previous section's override.
 - `beat_zero_seconds` is the signed media time at which arrangement beat 0 occurs. A positive value allows a lead-in; a negative value handles an export trimmed after arrangement beat 0. Set it to `null` (the default) to disable timeline scheduling while keeping audio-reactive lighting and the song palette.
@@ -230,7 +236,7 @@ This is a procedural, stylized first version, not a photorealistic forest. The r
 
 Low shrubs are decorative, stay clear of stages and trails, and render within 65 metres to limit mobile GPU cost. Vegetation placement is cached in a texture rather than recalculated at every ray step.
 
-Crowds are stylized procedural figures, not roaming NPCs. Their geometry renders within 55 metres; test crowd-heavy views on actual phones before publishing.
+Crowds are stylized procedural figures. Roamers follow precomputed stage-and-trail routes rather than free-roaming AI. Crowd geometry renders within 55 metres, with the nearest eight roaming people drawn; test crowd-heavy views on actual phones before publishing.
 
 Audio streams rather than fully decoding an entire album into WASM memory, but every configured nonempty track currently has an active looping media element while exploring. Browser decoder/network limits still apply to very large albums; virtualize distant streams if that becomes necessary. Reactive lighting updates at approximately 12 Hz and is smoothed in Web Audio.
 

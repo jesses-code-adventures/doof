@@ -1,0 +1,90 @@
+namespace bush
+
+test "roamers reserve real crowd places and keep their routes clear of trees, stages and spectators" {
+    let stages = layout(6u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let roamers = make_roamers(stages, paths, mut crowds)
+    assert roamers.len() >= 3u64
+    assert roamers[0].home == 0u64
+    for roamer in roamers {
+        assert !crowd_present(crowds[roamer.home], roamer.home_person)
+        assert !crowd_present(crowds[roamer.away], roamer.away_person)
+        assert roamer.home != roamer.away && roamer.length > 60.0
+        for i in 1u64..roamer.route.len() {
+            let a = roamer.route[i - 1u64]
+            let b = roamer.route[i]
+            if distance(a, b) < 0.001 { continue }
+            for step in 0..=20u64 {
+                let t = step.to_f32() / 20.0
+                let p = Point { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
+                assert walkable(p, stages, paths)
+                assert crowd_walkable(p, stages, crowds)
+            }
+        }
+    }
+}
+
+test "a crowd member departs, reaches the next stage, hangs out and returns without teleporting" {
+    let stages = layout(6u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let roamers = make_roamers(stages, paths, mut crowds)
+    let roamer = roamers[0]
+    let wait = roamer_wait(roamer)
+    let travel = roamer.length / WALK_SPEED
+    let offset = roamer.seed * 8.0
+    let initial = roamer_pose(roamer, 0.0)
+    assert !initial.walking && initial.stage == roamer.home
+    assert distance(initial.pos, roamer.route[0]) < 0.001
+    let walking = roamer_pose(roamer, wait - offset + 2.0)
+    assert walking.walking && distance(walking.pos, initial.pos) > 1.5
+    let arrived = roamer_pose(roamer, wait + travel - offset + 1.0)
+    assert !arrived.walking && arrived.stage == roamer.away
+    assert distance(arrived.pos, roamer.route[roamer.route.len() - 1u64]) < 0.001
+    let returning = roamer_pose(roamer, 2.0 * wait + travel - offset + 2.0)
+    assert returning.walking
+    let home = roamer_pose(roamer, 2.0 * (wait + travel) - offset + 0.01)
+    assert !home.walking && home.stage == roamer.home && distance(home.pos, initial.pos) < 0.001
+    let previous = initial
+    let total = 2.0 * (wait + travel)
+    for step in 1u64..=2000u64 {
+        let pose = roamer_pose(roamer, total * step.to_f32() / 2000.0)
+        assert distance(pose.pos, previous.pos) <= WALK_SPEED * total / 2000.0 + 0.01
+        previous = pose
+    }
+}
+
+test "pathside conversations sit beside trail midpoints and face inward" {
+    let stages = layout(17u64)
+    let paths = trails(stages)
+    let gathers = gather_clumps(paths)
+    assert gathers.len() >= 4u64 && gathers.len() <= 3u64 * (paths.len() / 2u64)
+    let seated = 0u64
+    let swaying = 0u64
+    for gather in gathers {
+        assert std.f32.is_finite(gather.yaw) && gather.seed >= 0.0 && gather.seed < 1.0
+        if gather.mode < 0.5 { seated += 1u64 } else { swaying += 1u64 }
+        let near = for path in paths { if trail_distance(gather.pos, path) < 4.0 { break true } } else { false }
+        assert near
+    }
+    assert seated > 0u64 && swaying > 0u64
+}
+
+test "roaming needs a second stage and never takes a spinner's place" {
+    let stages = layout(1u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    assert make_roamers(stages, paths, mut crowds).is_empty()
+    let empty: Vec<Stage> = []
+    let no_paths: Vec<Trail> = []
+    let no_crowds: Vec<CrowdLayout> = []
+    assert make_roamers(empty, no_paths, mut no_crowds).is_empty()
+    let stages = layout(17u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let roamers = make_roamers(stages, paths, mut crowds)
+    for roamer in roamers {
+        assert roamer.home_person < 24u64 && roamer.away_person < 24u64
+    }
+}

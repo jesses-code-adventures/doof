@@ -19,6 +19,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_2f("u_look", s.yaw, s.pitch)
     g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
     g.uniform_1f("u_cloudTime", s.cloud_time)
+    g.uniform_1f("u_crowdTime", s.crowd_time)
     g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
     g.uniform_1f("u_reactive", if gentle_lights(s) { 0.55 } else { 1.0 })
     g.uniform_1f("u_motion", if gentle_lights(s) { 0.0 } else { 1.0 })
@@ -73,6 +74,35 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         g.uniform_4fv("u_rhythm[0]", rhythm)
         g.uniform_4fv("u_crowds[0]", crowds)
     }
+    let walkers: Vec<RoamerPose> = []
+    for roamer in s.roamers {
+        let pose = roamer_pose(roamer, s.crowd_time)
+        if distance(pose.pos, s.pos) < 55.0 { walkers.push(pose) }
+    }
+    walkers.sort_by { a, b => distance(a.pos, s.pos).cmp(distance(b.pos, s.pos)) }
+    // shortcut: draw the nearest eight walkers; increase after phone profiling.
+    let walker_count = std.num.min(walkers.len(), 8u64)
+    let walking: Vec<f32> = []
+    for i in 0..walker_count {
+        let pose = walkers[i]
+        let mode = if pose.walking { 3.0 } else { song_cue(s.album.songs[pose.stage], s.clocks[pose.stage]).crowd }
+        walking.push(pose.pos.x); walking.push(pose.pos.z); walking.push(pose.yaw); walking.push(mode + pose.seed)
+    }
+    g.uniform_1i("u_roamerCount", walker_count.to_i32())
+    if walker_count > 0u64 { g.uniform_4fv("u_roamers[0]", walking) }
+    let gathers: Vec<Gatherer> = []
+    for gather in s.gathers {
+        if distance(gather.pos, s.pos) < 45.0 { gathers.push(gather) }
+    }
+    gathers.sort_by { a, b => distance(a.pos, s.pos).cmp(distance(b.pos, s.pos)) }
+    let gather_count = std.num.min(gathers.len(), 6u64)
+    let gathering: Vec<f32> = []
+    for i in 0..gather_count {
+        let gather = gathers[i]
+        gathering.push(gather.pos.x); gathering.push(gather.pos.z); gathering.push(gather.yaw); gathering.push(gather.mode + gather.seed)
+    }
+    g.uniform_1i("u_gatherCount", gather_count.to_i32())
+    if gather_count > 0u64 { g.uniform_4fv("u_gathers[0]", gathering) }
     let paths: Vec<f32> = []
     for path in s.paths {
         if trail_distance(s.pos, path) < 145.0 && paths.len() < 200u64 {
@@ -116,13 +146,17 @@ in vec2 v_uv;
 out vec4 fragColor;
 uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
-uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
+uniform float u_time, u_cloudTime, u_crowdTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
 uniform sampler2D u_video;
 uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount;
 uniform vec4 u_music[25], u_stages[25], u_paths[50];
 uniform vec4 u_colors[25], u_secondary[25], u_rhythm[25];
 uniform vec4 u_crowds[25];
+uniform int u_roamerCount;
+uniform vec4 u_roamers[8];
+uniform int u_gatherCount;
+uniform vec4 u_gathers[6];
 uniform sampler2D u_trees;
 uniform vec2 u_treeOrigin;
 
@@ -311,25 +345,75 @@ bool crowdPresent(vec4 crowd,int person) {
     int mask=int(person<13?crowd.z:crowd.w);
     return (mask & (1 << (person%13)))!=0;
 }
+// Onesie, bush camper, print shirt, flares, black layers, poncho, shorts, cape.
+int outfitKind(float seed) { return min(int(seed*8.),7); }
+vec3 outfitColor(float seed,int part,vec3 p) {
+    int kind=outfitKind(seed);
+    float v=fract(seed*8.);
+    float print=step(.25,sin(p.y*28.+p.x*11.)*cos(p.z*19.));
+    if(kind==0) return mix(palette(seed*12.),palette(seed*12.+2.7),print*.85);
+    if(kind==1) return part==0?mix(vec3(.19,.25,.13),vec3(.55,.38,.16),v):
+        part==1?vec3(.34,.28,.17):vec3(.16,.12,.075);
+    if(kind==2) return part==0?vec3(.65,.61,.46):
+        mix(palette(v*9.),palette(v*9.+2.8),print);
+    if(kind==3) return part==0?vec3(.16,.035,.21):
+        mix(vec3(.32,.08,.34),vec3(.74,.38,.15),print*.7);
+    if(kind==4) return mix(vec3(.025,.03,.035),vec3(.10,.085,.12),print*.5+v*.2);
+    if(kind==5) return part==1?vec3(.21,.105,.075):
+        mix(vec3(.42,.25,.12),vec3(.20,.27,.16),step(0.,sin(p.y*13.+p.x*4.)));
+    if(kind==6) return part==1?mix(vec3(.15,.26,.30),vec3(.40,.35,.17),v):vec3(.46,.18,.10);
+    return part==2?palette(v*8.+p.x*2.+p.y*.7):part==1?vec3(.38,.12,.40):vec3(.055,.04,.09);
+}
+vec3 footPosition(float side,float mode,float phase,float seed) {
+    if(mode<.5) return vec3(-side*.18,.09,-.55);
+    if(mode<1.5) return vec3(side*.19,.10,-.12);
+    if(mode>2.5) {
+        float f=fract(phase+seed+(side<0.?.5:0.));
+        float z=f<.5?-.3+1.2*f:.3-1.2*(f-.5);
+        return vec3(side*.18,.10+.22*max(0.,sin((f-.5)*2.*PI)),z-.08);
+    }
+    float step=sin(phase*2.*PI+seed*19.+(side<0.?PI:0.));
+    return vec3(side*(.22+.10*cos(phase*PI+seed*7.)),.10+.22*max(0.,step),-.12+.24*step);
+}
 vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
     if(role>0) mode=1.;
-    float beat=phase*2.*PI, wave=sin(beat+seed*19.);
+    int outfit=outfitKind(seed);
+    float beat=phase*2.*PI, wave=mode>2.5?cos(beat+seed*2.*PI):sin(beat+seed*19.);
     float idle=sin(beat*.23+seed*13.);
     float sway=mode<.5?.045*idle:(mode<1.5?.07:.16)*wave;
-    float bounce=mode>1.5?.09*(1.+sin(beat*2.+seed*11.)):0.;
+    float bounce=mode>2.5?.035*abs(sin(beat)):mode>1.5?.09*(1.+sin(beat*2.+seed*11.)):0.;
     vec3 hip=vec3(sway,mode<.5?.34:.88+bounce,0);
     vec3 chest=hip+vec3(sway*.5,.43+.012*sin(beat*.19+seed*7.),-.03+.018*idle);
     vec3 head=chest+vec3(.018*cos(beat*.13+seed*13.),.32+.012*idle,-.01);
-    float cloth=11.+seed*.8, skin=12.+seed*.8, glow=13.+seed*.8;
-    vec2 hit=vec2(capsule(p,hip,chest,.205),cloth);
+    float cloth=11.+seed*.8, skin=12.+seed*.8, glow=13.+seed*.8, pants=15.+seed*.8, accent=16.+seed*.8;
+    vec2 hit=vec2(capsule(p,hip,chest,.205),outfit==3 || outfit==6 || outfit==7?skin:cloth);
+    if(outfit==3 || outfit==7)
+        hit=pick(hit,vec2(max(capsule(p,mix(hip,chest,.62),chest,.215),mix(hip,chest,.62).y-p.y),cloth));
+    if(outfit==2) {
+        for(int side=-1;side<=1;side+=2)
+            hit=pick(hit,vec2(capsule(p,chest+vec3(float(side)*.19,.02,0),hip+vec3(float(side)*.22,-.12,.04),.095),accent));
+    } else if(outfit==5) {
+        hit=pick(hit,vec2(ellipsoid(p-(chest+vec3(0,-.15,.04)),vec3(.38,.38,.24)),accent));
+    } else if(outfit==4 || outfit==7) {
+        vec3 cape=p-(chest+vec3(0,-.5,.23));
+        float fabric=max(abs(cape.z-.07*sin(cape.x*7.+beat*.25))-.035,
+            max(abs(cape.y)-.65,abs(cape.x)-(.3+(.65-cape.y)*.22)));
+        hit=pick(hit,vec2(fabric,accent));
+    }
+    if(outfit==1 || outfit==2 || outfit==6) {
+        hit=pick(hit,vec2(box(p-hip-vec3(.03,.08,-.21),vec3(.23,.095,.08)),accent));
+    }
     hit=pick(hit,vec2(ellipsoid(p-head,vec3(.17,.205,.165)),skin));
     for(int side=-1;side<=1;side+=2) {
         float s=float(side);
-        vec3 knee=mode<.5?vec3(s*.37,.15,-.33):vec3(s*.15,.44+bounce*.4,-.08-wave*.035);
-        vec3 foot=mode<.5?vec3(-s*.18,.09,-.55):vec3(s*.19,.10,-.12);
-        hit=pick(hit,vec2(capsule(p,hip+vec3(s*.11,0,0),knee,.13),cloth));
-        hit=pick(hit,vec2(capsule(p,knee,foot,.11+seed*.045),cloth));
+        vec3 foot=footPosition(s,mode,phase,seed);
+        vec3 knee=mode<.5?vec3(s*.37,.15,-.33):mix(hip+vec3(s*.14,0,0),foot,.5)+vec3(0,.02,-.14);
+        float leg=outfit==4?.095:outfit==2 || outfit==5?.155:.12;
+        hit=pick(hit,vec2(capsule(p,hip+vec3(s*.11,0,0),knee,leg),pants));
+        hit=pick(hit,vec2(capsule(p,knee,foot,leg+(outfit==3?.055:0.)),outfit==1 || outfit==6?skin:pants));
         hit=pick(hit,vec2(ellipsoid(p-foot,vec3(.14,.11,.22)),14.));
+        if(outfit==4 || outfit==7)
+            hit=pick(hit,vec2(capsule(p,foot,foot+vec3(0,.28,0),.13),14.));
         vec3 shoulder=chest+vec3(s*.22,-.03,0);
         vec3 elbow=mode<.5?vec3(s*.39,.54,-.26):chest+vec3(s*.36,-.22,-.04);
         vec3 hand=mode<.5?knee+vec3(0,.09,-.02):chest+vec3(s*.42,-.1,-.25);
@@ -337,27 +421,47 @@ vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
             elbow+=vec3(0,.02*idle,0);
             hand+=vec3(s*.015*idle,.025*idle,0);
         }
-        if(mode>1.5) {
+        if(mode>1.5 && mode<2.5) {
             elbow=chest+vec3(s*(.35+.08*wave),.1,-.02);
             hand=chest+vec3(s*(.4+.12*wave),.35+.18*sin(beat+s+seed*9.),-.15);
         }
+        if(mode>2.5) {
+            elbow=chest+vec3(s*.31,-.19,s*.14*wave);
+            hand=chest+vec3(s*.32,-.40,s*.28*wave);
+        }
         if(role>0) hand=vec3(s*.55,1.22,-.18);
-        hit=pick(hit,vec2(capsule(p,shoulder,elbow,.085),cloth));
+        if(role==0 && s>0. && fract(seed*17.)<.22) hand=vec3(.55,1.12,.1);
+        hit=pick(hit,vec2(capsule(p,shoulder,elbow,.085),outfit==3 || outfit==6 || outfit==7?skin:cloth));
         hit=pick(hit,vec2(capsule(p,elbow,hand,.065),skin));
         hit=pick(hit,vec2(length(p-hand)-.085,skin));
-        hit=pick(hit,vec2(length(p-(hand+vec3(0,.07,0)))-.075,glow));
     }
-    // Giant mushroom/bucket hats, horns, goggles, and patterned flares.
-    if(seed<.65) {
+    if(outfit==0 && fract(seed*31.)<.65) {
         hit=pick(hit,vec2(ellipsoid(p-head-vec3(0,.20,0),vec3(.34,.16,.29)),cloth));
         hit=pick(hit,vec2(max(length((p-head).xz)-.39,abs(p.y-head.y-.14)-.035),cloth));
-    } else {
+    } else if(outfit==0) {
         for(int side=-1;side<=1;side+=2) {
             float s=float(side);
             hit=pick(hit,vec2(capsule(p,head+vec3(s*.12,.12,0),head+vec3(s*.26,.43,.02),.065),cloth));
         }
+    } else if(outfit==1 || outfit==6) {
+        hit=pick(hit,vec2(ellipsoid(p-head-vec3(0,.16,0),vec3(.23,.14,.23)),accent));
+        hit=pick(hit,vec2(max(length((p-head).xz)-.32,abs(p.y-head.y-.12)-.025),accent));
+        if(outfit==6) hit=pick(hit,vec2(box(p-head-vec3(0,-.02,.19),vec3(.16,.19,.035)),accent));
+    } else if(outfit==2) {
+        hit=pick(hit,vec2(ellipsoid(p-head-vec3(0,.16,0),vec3(.20,.12,.20)),accent));
+        hit=pick(hit,vec2(box(p-head-vec3(0,.13,.23),vec3(.16,.025,.13)),accent));
+    } else if(outfit==3) {
+        hit=pick(hit,vec2(ellipsoid(p-head-vec3(0,.17,.02),vec3(.19,.15,.19)),accent));
+    } else {
+        hit=pick(hit,vec2(ellipsoid(p-head-vec3(0,.14,.06),vec3(.19,.13,.18)),14.));
+        if(outfit==5) {
+            hit=pick(hit,vec2(length(p-head-vec3(0,.28,.11))-.12,14.));
+            for(int i=-1;i<=1;i++)
+                hit=pick(hit,vec2(capsule(p,head+vec3(float(i)*.09,.05,.13),chest+vec3(float(i)*.12,-.14,.18),.04),14.));
+        }
     }
-    hit=pick(hit,vec2(capsule(p,head+vec3(-.12,.04,-.15),head+vec3(.12,.04,-.15),.055),14.));
+    if(outfit==0 || outfit==1 || outfit==2 || outfit==4 || outfit==7)
+        hit=pick(hit,vec2(capsule(p,head+vec3(-.12,.04,-.15),head+vec3(.12,.04,-.15),.055),14.));
     if(role==0 && fract(seed*17.)<.22) {
         hit=pick(hit,vec2(capsule(p,vec3(.55,0,.1),vec3(.55,2.85,.1),.028),cloth));
         vec3 top=p-vec3(.55,2.95,.1);
@@ -413,6 +517,25 @@ vec2 crowdShape(vec3 a,float stage,vec4 crowd) {
     p.xz=mat2(facing.x,-facing.y,facing.y,facing.x)*p.xz;
     float seed=hash(vec2(stage+73.,float(person)+29.));
     return personShape(p,seed,crowd.x,crowd.y,person<24?0:person-23);
+}
+vec2 personAt(vec3 p, vec4 r) {
+    vec3 q=p-vec3(r.x,0,r.y);
+    if(length(q.xz)>1.7 || q.y>3.7) return vec2(max(length(q.xz)-1.4,q.y-3.4),11);
+    float c=cos(r.z),s=sin(r.z),mode=floor(r.w),seed=fract(r.w);
+    q.xz=mat2(c,-s,s,c)*q.xz;
+    return personShape(q,seed,mode,u_crowdTime*(mode>2.5?1.:2.),0);
+}
+vec2 worldPerson(vec3 p) {
+    vec2 best=vec2(10000,11);
+    for(int i=0;i<8;i++) {
+        if(i>=u_roamerCount) break;
+        best=pick(best,personAt(p,u_roamers[i]));
+    }
+    for(int i=0;i<6;i++) {
+        if(i>=u_gatherCount) break;
+        best=pick(best,personAt(p,u_gathers[i]));
+    }
+    return best;
 }
 
 vec3 lampPosition(vec3 a,float id) {
@@ -477,7 +600,7 @@ vec2 stageShape(vec3 a,float id,float style) {
     return hit;
 }
 
-// Material ids: earth, bark, foliage, wood, canvas, speaker, lantern, fairy light, halo.
+// 1–10: world/video; 11–16: tops, skin, prop glow, boots/hair, trousers, outer layers.
 vec2 scene(vec3 p) {
     vec2 hit=vec2(p.y,1.);
     vec3 tree=closestTree(p.xz);
@@ -524,6 +647,9 @@ vec2 scene(vec3 p) {
             hit=pick(hit,people);
         }
     }
+    if(u_roamerCount>0 || u_gatherCount>0)
+        if(p.y<3.7 && distance(p.xz,u_eye.xz)<55.)
+            hit=pick(hit,worldPerson(p));
     vec4 path=trailAt(p.xz);
     if(path.w>=0. && abs(path.y)<3.5 && path.x>=0. && path.x<=path.z) {
         float span=13.+hash(vec2(path.w,17.))*5.;
@@ -567,12 +693,14 @@ vec3 lightAt(vec3 p,vec3 n,float mat) {
     vec3 color=vec3(.115,.13,.115);
     if(mat>=11.) {
         float seed=fract(mat)*1.25;
-        if(mat<12.) {
-            float pattern=step(.25,sin(a.y*28.+a.x*11.)*cos(a.z*19.));
-            color=mix(palette(seed*12.),palette(seed*12.+2.7),pattern*.85);
-        } else if(mat<13.) color=mix(vec3(.19,.095,.055),vec3(.76,.52,.33),seed);
+        if(mat<12.) color=outfitColor(seed,0,a);
+        else if(mat<13.) {
+            color=mix(vec3(.19,.095,.055),vec3(.76,.52,.33),fract(seed*37.13));
+            if(outfitKind(seed)==6) color=mix(color,vec3(.08,.06,.07),step(.88,sin(a.y*35.+a.x*18.))*.5);
+        }
         else if(mat<14.) color=palette(seed*12.+1.);
-        else color=vec3(.025,.018,.04);
+        else if(mat<15.) color=vec3(.025,.018,.04);
+        else color=outfitColor(seed,mat<16.?1:2,a);
     } else if(mat<1.5) {
         float earth=noise(p.xz*1.3);
         color=mix(vec3(.06,.075,.05),vec3(.21,.19,.12),earth);

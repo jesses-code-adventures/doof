@@ -7,6 +7,8 @@ pub struct State {
     pub stages: Vec<Stage> = []
     pub paths: Vec<Trail> = []
     pub crowds: Vec<CrowdLayout> = []
+    pub roamers: Vec<Roamer> = []
+    pub gathers: Vec<Gatherer> = []
     pub pos: Point = Point { x: 0.0, z: 18.0 }
     pub jump_height: f32 = 0.0
     pub jump_velocity: f32 = 0.0
@@ -68,9 +70,11 @@ pub fn new_state(raw: str) -> State {
     let stages = layout(a.songs.len())
     let paths = trails(stages)
     let crowds = crowd_layout(stages, paths)
+    let roamers = make_roamers(stages, paths, mut crowds)
+    let gathers = gather_clumps(paths)
     let meters = Vec.filled<f32>(a.songs.len() * 3u64, 0.0)
     let clocks = Vec.filled<MediaClock>(a.songs.len(), MediaClock {})
-    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
+    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, roamers: move roamers, gathers: move gathers, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
 }
 
 @derive(std.Json)

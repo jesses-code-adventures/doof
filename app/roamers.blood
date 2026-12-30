@@ -1,0 +1,178 @@
+namespace bush
+
+pub const WALK_SPEED: f32 = 1.2
+
+pub struct Roamer {
+    pub home: u64
+    pub away: u64
+    pub home_person: u64
+    pub away_person: u64
+    pub route: Vec<Point>
+    pub length: f32
+    pub seed: f32
+    pub home_yaw: f32
+    pub away_yaw: f32
+}
+
+@derive(Copy)
+pub struct RoamerPose {
+    pub pos: Point
+    pub yaw: f32
+    pub stage: u64
+    pub seed: f32
+    pub walking: bool = false
+}
+
+@derive(Copy)
+pub struct Gatherer { pub pos: Point, pub yaw: f32, pub mode: f32, pub seed: f32 }
+
+pub fn gather_clumps(paths: [Trail]) -> Vec<Gatherer> {
+    // shortcut: gatherings are added beside trail midpoints, not deducted from stage fronts.
+    let out: Vec<Gatherer> = []
+    for child in 1u64..=paths.len() {
+        if child % 2u64 != 0u64 { continue }
+        let path = paths[child - 1u64]
+        let d = Point { x: path.c.x - path.a.x, z: path.c.z - path.a.z }
+        let len = std.f32.max(0.001, distance(path.a, path.c))
+        let centre = Point { x: path.b.x - d.z / len * 2.2, z: path.b.z + d.x / len * 2.2 }
+        let n = if hash(child.to_f32(), 911.0) > 0.5 { 3u64 } else { 2u64 }
+        let base = hash(child.to_f32(), 433.0) * 2.0 * std.f32.PI
+        for k in 0u64..n {
+            let angle = base + k.to_f32() * 2.0 * std.f32.PI / n.to_f32()
+            let seat = Point {
+                x: centre.x + std.f32.sin(angle) * 1.35,
+                z: centre.z + std.f32.cos(angle) * 1.35,
+            }
+            out.push(Gatherer {
+                pos: seat,
+                yaw: std.f32.atan2(centre.x - seat.x, seat.z - centre.z),
+                mode: if hash(child.to_f32(), k.to_f32() + 71.0) > 0.5 { 1.0 } else { 0.0 },
+                seed: hash(child.to_f32() * 3.0 + k.to_f32(), 177.0),
+            })
+        }
+    }
+    out
+}
+
+pub fn roamer_spot(crowd: CrowdLayout) -> Option<u64> {
+    for person in [2u64, 3u64, 8u64, 9u64] {
+        if crowd_present(crowd, person) { return .Some(person) }
+    }
+    .None
+}
+
+pub fn remove_crowd_person(mut crowd: CrowdLayout, person: u64) {
+    if !crowd_present(crowd, person) { return }
+    let bit = 1u32 << (person % 13u64).to_u32()
+    if person < 13u64 { crowd.mask0 -= bit } else { crowd.mask1 -= bit }
+}
+
+pub fn route_arc(mut route: Vec<Point>, stage: Stage, from: Point, to: Point) {
+    let a = std.f32.atan2(from.x - stage.center.x, from.z - stage.center.z)
+    let b = std.f32.atan2(to.x - stage.center.x, to.z - stage.center.z)
+    let delta = b - a
+    delta -= std.f32.floor((delta + std.f32.PI) / (2.0 * std.f32.PI)) * 2.0 * std.f32.PI
+    for step in 0..=8u64 {
+        let angle = a + delta * step.to_f32() / 8.0
+        route.push(Point { x: stage.center.x + std.f32.sin(angle) * 12.0 * stage.scale,
+                           z: stage.center.z + std.f32.cos(angle) * 12.0 * stage.scale })
+    }
+}
+
+pub fn make_roamers(stages: [Stage], paths: [Trail], mut crowds: Vec<CrowdLayout>) -> Vec<Roamer> {
+    let out: Vec<Roamer> = []
+    for child in 1u64..stages.len() {
+        let parent = stages[child].parent
+        let home = if child % 2u64 == 1u64 { parent } else { child }
+        let away = if home == child { parent } else { child }
+        let .Some(home_person) = roamer_spot(crowds[home]) else { continue }
+        let .Some(away_person) = roamer_spot(crowds[away]) else { continue }
+        let hp = crowd_position(home, home_person)
+        let ap = crowd_position(away, away_person)
+        let path = paths[child - 1u64]
+        let exit = if home == child { path.c } else { path.a }
+        let entry = if home == child { path.a } else { path.c }
+        let hf = front(stages[home], 12.0 * stages[home].scale)
+        let af = front(stages[away], 12.0 * stages[away].scale)
+        let route: Vec<Point> = [
+            crowd_world(stages[home], hp),
+            crowd_world(stages[home], Point { x: 0.0, z: hp.z }),
+            hf,
+        ]
+        route_arc(mut route, stages[home], hf, exit)
+        route.push(exit); route.push(path.b); route.push(entry)
+        route_arc(mut route, stages[away], entry, af)
+        route.push(crowd_world(stages[away], Point { x: 0.0, z: ap.z }))
+        route.push(crowd_world(stages[away], ap))
+        let length = 0.0
+        let clear = true
+        for j in 1u64..route.len() {
+            let a = route[j - 1u64]
+            let b = route[j]
+            let len = distance(a, b)
+            length += len
+            let steps = (len / 0.4).to_u64() + 1u64
+            for step in 0..=steps {
+                let t = step.to_f32() / steps.to_f32()
+                if !walkable(Point { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }, stages, paths) { clear = false }
+            }
+        }
+        if !clear { continue }
+        remove_crowd_person(mut crowds[home], home_person)
+        remove_crowd_person(mut crowds[away], away_person)
+        // Keep a walking-width gap through each stagefront, not through stationary people.
+        for stage in [home, away] {
+            for person in 0..24u64 {
+                if !crowd_present(crowds[stage], person) { continue }
+                let p = crowd_world(stages[stage], crowd_position(stage, person))
+                for j in 1u64..route.len() {
+                    if distance(route[j - 1u64], route[j]) < 0.001 { continue }
+                    if segment_distance(p, route[j - 1u64], route[j]) < 1.1 {
+                        remove_crowd_person(mut crowds[stage], person); break
+                    }
+                }
+            }
+        }
+        out.push(Roamer {
+            home, away, home_person, away_person, route: move route, length,
+            seed: hash(child.to_f32(), 853.0),
+            home_yaw: stages[home].yaw - std.f32.atan2(hp.x, hp.z),
+            away_yaw: stages[away].yaw - std.f32.atan2(ap.x, ap.z),
+        })
+    }
+    out
+}
+
+pub fn roamer_wait(roamer: Roamer) -> f32 { 10.0 + roamer.seed * 14.0 }
+
+pub fn roamer_pose(roamer: Roamer, time: f32) -> RoamerPose {
+    let wait = roamer_wait(roamer)
+    let travel = roamer.length / WALK_SPEED
+    let cycle = 2.0 * (wait + travel)
+    let t = time + roamer.seed * 8.0
+    t -= std.f32.floor(t / cycle) * cycle
+    let pose = RoamerPose { pos: roamer.route[0], yaw: roamer.home_yaw, stage: roamer.home, seed: roamer.seed }
+    if t < wait { return pose }
+    if t >= wait + travel && t < 2.0 * wait + travel {
+        pose.pos = roamer.route[roamer.route.len() - 1u64]; pose.yaw = roamer.away_yaw; pose.stage = roamer.away
+        return pose
+    }
+    let returning = t >= 2.0 * wait + travel
+    let d = if returning { roamer.length - (t - 2.0 * wait - travel) * WALK_SPEED } else { (t - wait) * WALK_SPEED }
+    pose.walking = true
+    for i in 1u64..roamer.route.len() {
+        let a = roamer.route[i - 1u64]
+        let b = roamer.route[i]
+        let len = distance(a, b)
+        if len < 0.001 { continue }
+        if d <= len {
+            let fraction = std.f32.max(0.0, std.f32.min(1.0, d / len))
+            pose.pos = Point { x: a.x + (b.x - a.x) * fraction, z: a.z + (b.z - a.z) * fraction }
+            pose.yaw = std.f32.atan2(b.x - a.x, a.z - b.z) + (if returning { std.f32.PI } else { 0.0 })
+            return pose
+        }
+        d -= len
+    }
+    pose.pos = roamer.route[roamer.route.len() - 1u64]
+    pose
+}

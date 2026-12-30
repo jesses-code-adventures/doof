@@ -158,6 +158,39 @@ void main() {
              !crowdPresent(vec4(0,0,1,4096),1) &&
              crowdShape(vec3(0,1.2,12.),0.,vec4(1,0,8191,8191)).x>.5 &&
              crowdShape(vec3(-7.35,1.,6.),0.,vec4(1,0,0,0)).x>100.;
+    } else if(i==49) {
+        float seed=.2, sway=.07*sin(seed*19.), idle=sin(seed*13.);
+        vec3 chest=vec3(sway*1.5,.88+.43+.012*sin(seed*7.),-.03+.018*idle);
+        vec2 hand=personShape(chest+vec3(.42,-.03,-.25),seed,1.,0.,0);
+        vec2 staffHand=personShape(vec3(.55,1.29,-.18),0.,1.,0.,1);
+        pass=hand.y>=12. && hand.y<13. && staffHand.y>=12. && staffHand.y<13.;
+    } else if(i==50) {
+        vec3 a=footPosition(1.,2.,0.,0.), b=footPosition(1.,2.,.25,0.);
+        vec2 shoe=personShape(b-vec3(0,0,.15),0.,2.,.25,0);
+        pass=b.y>a.y+.2 && distance(a.xz,b.xz)>.2 && shoe.x<0. && shoe.y==14.;
+    } else if(i==51) {
+        vec3 planted=footPosition(1.,3.,.25,0.), lifted=footPosition(1.,3.,.75,0.);
+        vec2 shoe=personShape(lifted-vec3(0,0,.15),0.,3.,.75,0);
+        pass=abs(planted.y-.1)<.001 && lifted.y>.3 && shoe.x<0. && shoe.y==14. &&
+             footPosition(-1.,3.,.25,0.).y>.3;
+    } else if(i>=52 && i<=59) {
+        int kind=i-52;
+        float seed=(float(kind)+.5)/8.;
+        vec3 top=outfitColor(seed,0,vec3(.2,1.,.3));
+        vec3 bottom=outfitColor(seed,1,vec3(.2,1.,.3));
+        vec3 accent=outfitColor(seed,2,vec3(.2,1.,.3));
+        pass=outfitKind(seed)==kind && all(greaterThanEqual(min(top,min(bottom,accent)),vec3(0))) &&
+             all(lessThanEqual(max(top,max(bottom,accent)),vec3(1)));
+        if(kind==1 || kind==4 || kind==5) pass=pass && max(max(top.r,top.g),top.b)<.6;
+        if(kind==2 || kind==3 || kind==7) pass=pass && distance(top,bottom)>.1;
+    } else if(i==60) {
+        vec3 foot=footPosition(1.,3.,0.,0.);
+        vec2 shoe=worldPerson(foot-vec3(0,0,.15));
+        pass=shoe.x<0. && shoe.y==14. && worldPerson(vec3(15.,1.,0)).x>1.;
+    } else if(i==61) {
+        vec3 foot=footPosition(1.,0.,0.,0.);
+        vec2 shoe=worldPerson(vec3(30,0,0)+foot-vec3(0,0,.15));
+        pass=shoe.x<0. && shoe.y==14. && worldPerson(vec3(30,3.,3.)).x>1.;
     } else {
         fragColor=vec4(sky(normalize(vec3((float(i)-9.)*.22,.45+float(i%3)*.12,-1.))),1.);
         return;
@@ -172,21 +205,25 @@ void main() {
   const blending = gl.isEnabled(gl.BLEND);
   const target = gl.createTexture(), fb = gl.createFramebuffer(), quad = gl.createVertexArray();
   gl.bindTexture(gl.TEXTURE_2D, target);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 49, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 62, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
-  gl.bindVertexArray(quad); gl.viewport(0, 0, 49, 1); gl.disable(gl.BLEND); gl.useProgram(program);
+  gl.bindVertexArray(quad); gl.viewport(0, 0, 62, 1); gl.disable(gl.BLEND); gl.useProgram(program);
   gl.uniform4fv(gl.getUniformLocation(program, "u_speaker"), geometry);
   gl.uniform4fv(gl.getUniformLocation(program, "u_colors[0]"), [1, 0, 0, 1]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_secondary[0]"), [.91, .33, 0, 0]);
+  gl.uniform1i(gl.getUniformLocation(program, "u_roamerCount"), 1);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_roamers[0]"), [0, 0, 0, 3]);
+  gl.uniform1i(gl.getUniformLocation(program, "u_gatherCount"), 1);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_gathers[0]"), [30, 0, 0, 0]);
   const draw = (time, videoStage) => {
     gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
     gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const data = new Uint8Array(196);
-    gl.readPixels(0, 0, 49, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const data = new Uint8Array(248);
+    gl.readPixels(0, 0, 62, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
     return data;
   };
   const start = draw(0, 4), later = draw(180, 4), noVideo = draw(0, 0);
@@ -204,6 +241,12 @@ void main() {
     dragonStaff: start[46 * 4] === 255,
     poi: start[47 * 4] === 255,
     crowdLayout: start[48 * 4] === 255,
+    noHandOrbs: start[49 * 4] === 255,
+    dancingFeet: start[50 * 4] === 255,
+    walkingFeet: start[51 * 4] === 255,
+    outfits: Array.from({length:8},(_,i)=>start[(52+i)*4]===255),
+    roamer: start[60 * 4] === 255,
+    gather: start[61 * 4] === 255,
     cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),
     videoScreen: start[16 * 4] === 255 && noVideo[16 * 4] === 0 && noVideo[17 * 4] === 255,
     screenBits: [start[16 * 4], start[17 * 4], noVideo[16 * 4], noVideo[17 * 4]],

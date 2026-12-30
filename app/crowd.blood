@@ -67,6 +67,7 @@ pub fn crowd_layout(stages: [Stage], paths: [Trail]) -> Vec<CrowdLayout> {
     out
 }
 
+// shortcut: walkers are nonblocking; add yielding before enabling moving colliders.
 pub fn crowd_walkable(p: Point, stages: [Stage], crowds: [CrowdLayout]) -> bool {
     if stages.is_empty() { return true }
     let i = nearest(p, stages)

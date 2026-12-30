@@ -91,6 +91,11 @@ try {
   assert.ok(renderChecks.crowdPoses.every(Boolean), "all crowd modes, including seated people, must visibly animate");
   assert.ok(renderChecks.doofstick && renderChecks.dragonStaff && renderChecks.poi, "doofsticks, rotating dragon staffs, and poi must render");
   assert.ok(renderChecks.crowdLayout, "crowd placement and masks must agree with Blood and leave the centre aisle clear");
+  assert.ok(renderChecks.noHandOrbs, "ordinary spectators and dragon-staff spinners must not hold poi balls");
+  assert.ok(renderChecks.dancingFeet && renderChecks.walkingFeet, "dancing and walking feet must lift and step");
+  assert.ok(renderChecks.outfits.every(Boolean), "all eight outfit archetypes must render valid, distinct clothing palettes");
+  assert.ok(renderChecks.roamer, "roaming people must render in world coordinates with a walking gait");
+  assert.ok(renderChecks.gather, "pathside conversation groups must render in world coordinates");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
   assert.equal(renderChecks.glError, 0);
@@ -152,6 +157,16 @@ try {
   await seekAlways(512.1, [242, 173, 109], 2);
   await seekAlways(0, [242, 173, 109], 0);
   console.log("Timeline checks passed: media seeking, section palette overrides, inheritance, and restart.");
+  const roamerState = `(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);
+    const n=gl.getUniform(p,gl.getUniformLocation(p,'u_roamerCount'));
+    return Array.from({length:n},(_,i)=>Array.from(gl.getUniform(p,gl.getUniformLocation(p,'u_roamers['+i+']'))));})()`;
+  await wait(`${roamerState}.some(r=>Math.floor(r[3])===3)`);
+  const departing = (await evaluate(roamerState)).find(r=>Math.floor(r[3])===3);
+  const tag = departing[3] - Math.floor(departing[3]);
+  await wait(`${roamerState}.some(r=>Math.abs((r[3]-Math.floor(r[3]))-${tag})<.0001 && Math.hypot(r[0]-${departing[0]},r[1]-${departing[1]})>.4)`);
+  image = await send("Page.captureScreenshot", { format: "png" });
+  await Bun.write("target/walking-between-stages.png", Buffer.from(image.data, "base64"));
+  console.log("Roaming passed: an audience member leaves their place and changes world position while walking.");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()");
   const escape = async () => {
