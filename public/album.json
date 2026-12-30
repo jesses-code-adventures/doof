@@ -242,6 +242,13 @@
         "beat_zero_seconds": 0
       },
       "file_local": "audio/things change.mp3"
+    },
+    {
+      "title": "October Tenth",
+      "file_local": "audio/october tenth.mp3",
+      "base_color": "#FA2C00",
+      "crowd": "sitting",
+      "file": "https://doof.soundsystems.dev/media/365364d0b16afc7371cc1c3107ab722c589d4f8f88d3296dc0810aa4a63359de/audio/october%20tenth.mp3"
     }
   ]
 }
