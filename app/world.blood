@@ -5,7 +5,7 @@ pub const EARSHOT: f32 = 48.0
 pub const FULL_RADIUS: f32 = 30.0
 pub const BASS_FADE: f32 = 8.0
 
-@derive(std.Json)
+@derive(std.Json, web.Wire)
 pub struct Song {
     pub title: str
     pub file: str = ""
@@ -16,7 +16,7 @@ pub struct Song {
     pub timeline: Option<Timeline> = .None
 }
 
-@derive(std.Json)
+@derive(std.Json, web.Wire)
 pub struct Timeline {
     pub bpm: f32
     pub meter: Vec<u32> = [4u32, 4u32]
@@ -24,7 +24,7 @@ pub struct Timeline {
     pub sections: Vec<Section> = []
 }
 
-@derive(std.Json)
+@derive(std.Json, web.Wire)
 pub struct Section {
     pub beat: f32
     pub name: str
@@ -33,7 +33,7 @@ pub struct Section {
     pub crowd: Option<str> = .None
 }
 
-@derive(std.Json)
+@derive(std.Json, web.Wire)
 pub struct Album {
     pub title: str
     pub artist: str
@@ -136,13 +136,13 @@ pub fn valid_source(file: str) -> bool {
     true
 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Copy, Eq, std.Json, web.Wire)
 pub struct Point { pub x: f32, pub z: f32 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, web.Wire)
 pub struct Stage { pub center: Point, pub yaw: f32, pub scale: f32, pub parent: u64 }
 
-@derive(Copy)
+@derive(Copy, web.Wire)
 pub struct Trail { pub a: Point, pub b: Point, pub c: Point }
 
 pub fn layout(count: u64) -> Vec<Stage> {

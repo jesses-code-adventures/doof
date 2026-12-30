@@ -18,7 +18,7 @@ pub fn crowd_id(crowd: str) -> Option<f32> {
 }
 
 // Two 13-bit masks fit exactly in the shader's float uniforms.
-@derive(Copy)
+@derive(Copy, web.Wire)
 pub struct CrowdLayout { pub mask0: u32 = 0u32, pub mask1: u32 = 0u32 }
 
 // Shared by collision and the instanced crowd renderer.

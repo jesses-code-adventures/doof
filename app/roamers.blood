@@ -2,6 +2,7 @@ namespace bush
 
 pub const WALK_SPEED: f32 = 1.2
 
+@derive(web.Wire)
 pub struct Roamer {
     pub home: u64
     pub away: u64
@@ -23,7 +24,7 @@ pub struct RoamerPose {
     pub walking: bool = false
 }
 
-@derive(Copy)
+@derive(Copy, web.Wire)
 pub struct Gatherer { pub pos: Point, pub yaw: f32, pub mode: f32, pub seed: f32 }
 
 pub fn gather_clumps(paths: [Trail]) -> Vec<Gatherer> {

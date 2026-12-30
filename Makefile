@@ -16,6 +16,7 @@ test:
 	blood test app/ --show-output
 	blood lint
 	node --experimental-default-type=module tests/platform.test.mjs
+	node --experimental-default-type=module tests/bridge.test.mjs
 	node --experimental-default-type=module tests/gpu.test.mjs
 	python3 -m unittest discover -s tests -p '*_test.py'
 

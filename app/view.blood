@@ -1,31 +1,33 @@
 namespace bush
 
 pub fn sound_icon(muted: bool, mut v: web.View<Msg>) {
-    v.svg("0 0 20 20") { v =>
+    v.el("svg") { v =>
+        v.attr("viewBox", "0 0 20 20")
         v.attr("fill", "none"); v.attr("stroke", "currentColor")
         v.attr("stroke-width", "1.4"); v.attr("stroke-linecap", "round"); v.attr("stroke-linejoin", "round")
-        v.aria_hidden()
-        v.svg_path("M9 4 5 7H2v6h3l4 3Z")
-        if muted { v.svg_path("m13 7 5 6m0-6-5 6") }
-        else { v.svg_path("M12 7a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12") }
+        v.attr("aria-hidden", "true")
+        v.el("path") { v => v.attr("d", "M9 4 5 7H2v6h3l4 3Z") }
+        if muted { v.el("path") { v => v.attr("d", "m13 7 5 6m0-6-5 6") } }
+        else { v.el("path") { v => v.attr("d", "M12 7a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12") } }
     }
 }
 
 pub fn volume_controls(s: State, id: str, mut v: web.View<Msg>) {
     let value = std.f32.round(s.volume * 100.0).to_u64()
     v.div { v =>
-        v.class("volume"); v.on_keydown(.ControlKey)
-        v.button { v =>
-            v.type_attr("button"); v.on_click(.Mute); v.class("icon-button")
-            v.aria_label(if s.muted { "Unmute sound" } else { "Mute sound" })
+        v.class("volume")
+        v.el("button") { v =>
+            v.attr("type", "button"); v.on_click(.Mute); v.class("icon-button")
+            v.attr("aria-label", if s.muted { "Unmute sound" } else { "Mute sound" })
             v.attr("title", if s.muted { "Unmute" } else { "Mute" })
-            v.aria("pressed", if s.muted { "true" } else { "false" })
+            v.attr("aria-pressed", if s.muted { "true" } else { "false" })
             sound_icon(s.muted, mut v)
         }
-        v.input { v =>
-            v.id(id); v.type_attr("range"); v.attr("min", "0"); v.attr("max", "100")
-            v.attr("step", "1"); v.prop_str("value", "$value"); v.on_input(.Volume)
-            v.aria_label("Master volume")
+        v.el("input") { v =>
+            v.attr("id", id); v.attr("type", "range"); v.attr("min", "0"); v.attr("max", "100")
+            v.attr("step", "1"); v.value("$value")
+            v.on(web.INPUT) { e => .Some(.Value(e.value.clone())) }
+            v.attr("aria-label", "Master volume")
         }
         if id == "pause-volume" {
             v.span { v => v.class("volume-value"); v.text("$value%") }
@@ -35,25 +37,27 @@ pub fn volume_controls(s: State, id: str, mut v: web.View<Msg>) {
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
     v.div { v =>
-        v.id("platform"); v.hook("bush-platform")
-        v.canvas { v =>
-            v.id("world"); v.tabindex("0")
-            v.aria_label("Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. Space to jump. F for video fullscreen near a screen. Escape to pause.")
-            v.on_pointer_down(.Down); v.on_pointer_move(.Move)
-            v.on_pointer_up(.Up); v.on_pointer_cancel(.Up); v.on_lost_pointer_capture(.Up)
+        v.attr("id", "platform")
+        v.el("input") { v =>
+            v.attr("id", "host-events"); v.attr("type", "hidden")
+            v.on(web.INPUT) { e => .Some(.Host(e.value.clone())) }
+        }
+        v.el("canvas") { v =>
+            v.attr("id", "world"); v.attr("tabindex", "0")
+            v.attr("aria-label", "Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. Space to jump. F for video fullscreen near a screen. Escape to pause.")
         }
         for i in 0..s.album.songs.len() {
             if !s.album.songs[i].video.is_empty() {
-                v.video { v =>
-                    v.id("stage-video-$i"); v.class("video-screen")
+                v.el("video") { v =>
+                    v.attr("id", "stage-video-$i"); v.class("video-screen")
                     v.attr("loop", ""); v.attr("playsinline", "")
                     v.attr("preload", "none"); v.attr("crossorigin", "anonymous")
-                    v.aria_hidden()
+                    v.attr("aria-hidden", "true")
                 }
             }
         }
         v.header { v =>
-            v.class("hud-top"); v.on_keydown(.ControlKey)
+            v.class("hud-top")
             v.div { v =>
                 v.class("album-name")
                 if s.entered { v.text(s.album.title.clone()) }
@@ -62,13 +66,14 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.class("top-controls")
                 volume_controls(s, "master-volume", mut v)
                 if s.entered {
-                    v.button { v =>
-                        v.class("quiet-button icon-button"); v.type_attr("button")
-                        v.on_click(.Pause); v.aria_label("Pause and open settings"); v.attr("title", "Pause · Esc")
-                        v.svg("0 0 20 20") { v =>
+                    v.el("button") { v =>
+                        v.class("quiet-button icon-button"); v.attr("type", "button")
+                        v.on_click(.Pause); v.attr("aria-label", "Pause and open settings"); v.attr("title", "Pause · Esc")
+                        v.el("svg") { v =>
+                            v.attr("viewBox", "0 0 20 20")
                             v.attr("fill", "none"); v.attr("stroke", "currentColor")
-                            v.attr("stroke-width", "1.5"); v.aria_hidden()
-                            v.svg_path("M7 5v10m6-10v10")
+                            v.attr("stroke-width", "1.5"); v.attr("aria-hidden", "true")
+                            v.el("path") { v => v.attr("d", "M7 5v10m6-10v10") }
                         }
                     }
                 }
@@ -76,18 +81,18 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         }
         if !s.entered {
             v.section { v =>
-                v.class("intro"); v.aria_label("Enter the world")
+                v.class("intro"); v.attr("aria-label", "Enter the world")
                 v.h1 { v => v.text(s.album.title.clone()) }
                 if !s.album.artist.is_empty() { v.p { v => v.class("artist"); v.text(s.album.artist.clone()) } }
-                v.button { v =>
-                    v.id("enter"); v.class("primary"); v.type_attr("button"); v.on_click(.Enter)
+                v.el("button") { v =>
+                    v.attr("id", "enter"); v.class("primary"); v.attr("type", "button"); v.on_click(.Enter)
                     if s.gpu_lost { v.attr("disabled", "") }
                     v.text("Enter")
                 }
             }
         }
         if !s.error.is_empty() {
-            v.p { v => v.class("error"); v.role("alert"); v.text(s.error.clone()) }
+            v.p { v => v.class("error"); v.attr("role", "alert"); v.text(s.error.clone()) }
         }
         if s.entered && !s.album.songs.is_empty() && s.metres < EARSHOT.to_u64() {
             v.footer { v =>
@@ -101,22 +106,22 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.div { v =>
                     v.class("food-hud")
                     v.span { v => v.text(food_name(food.kind)) }
-                    v.button { v =>
-                        v.type_attr("button"); v.class("food-hint"); v.on_click(.Bite); v.on_keydown(.ControlKey)
+                    v.el("button") { v =>
+                        v.attr("type", "button"); v.class("food-hint"); v.on_click(.Bite)
                         v.text(food_hint(food))
                     }
                 }
             } else if s.near_truck is .Some(i) {
                 v.div { v =>
                     v.class("food-hud")
-                    v.kbd { v => v.text("E") }
+                    v.el("kbd") { v => v.text("E") }
                     v.span { v => v.text("buy: ${truck_menu(s.trucks[i].kind)}") }
                 }
             }
         }
         if s.dev && s.entered {
             v.div { v =>
-                v.class("dev-hud"); v.aria_hidden()
+                v.class("dev-hud"); v.attr("aria-hidden", "true")
                 v.span { v => v.text("${std.f32.round(s.fps).to_u64()} fps") }
                 if !s.album.songs.is_empty() {
                     v.span { v => v.class("dev-sep"); v.text("·") }
@@ -125,59 +130,57 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             }
         }
         if s.entered && !s.paused {
-            v.div { v => v.class("crosshair"); v.aria_hidden() }
+            v.div { v => v.class("crosshair"); v.attr("aria-hidden", "true") }
             v.div { v =>
-                v.id("joystick"); v.class("joystick"); v.aria_label("Drag to walk")
-                v.on_pointer_down(.JoyDown); v.on_pointer_move(.JoyMove)
-                v.on_pointer_up(.JoyUp); v.on_pointer_cancel(.JoyUp); v.on_lost_pointer_capture(.JoyUp)
-                v.span { v => v.aria_hidden() }
+                v.attr("id", "joystick"); v.class("joystick"); v.attr("aria-label", "Drag to walk")
+                v.span { v => v.attr("aria-hidden", "true") }
             }
         }
-        v.custom("dialog") { v =>
-            v.id("pause-menu"); v.aria_label("Pause and settings")
+        v.el("dialog") { v =>
+            v.attr("id", "pause-menu"); v.attr("aria-label", "Pause and settings")
             v.div { v =>
                 v.class("menu-heading")
                 v.h2 { v => v.text("Paused") }
-                v.kbd { v => v.text("esc") }
+                v.el("kbd") { v => v.text("esc") }
             }
             v.div { v =>
                 v.class("setting-row")
                 v.span { v => v.text("Volume") }
                 volume_controls(s, "pause-volume", mut v)
             }
-            v.button { v =>
-                v.type_attr("button"); v.class("setting-row setting"); v.on_click(.Quality)
+            v.el("button") { v =>
+                v.attr("type", "button"); v.class("setting-row setting"); v.on_click(.Quality)
                 v.span { v => v.text("Quality") }
                 v.span { v => v.class("setting-value"); v.text(if s.low_quality { "Low" } else { "Standard" }) }
             }
-            v.button { v =>
-                v.type_attr("button"); v.class("setting-row setting"); v.on_click(.Lighting)
+            v.el("button") { v =>
+                v.attr("type", "button"); v.class("setting-row setting"); v.on_click(.Lighting)
                 v.span { v => v.text("Lighting") }
                 v.span { v => v.class("setting-value"); v.text(if gentle_lights(s) { "Gentle" } else { "Reactive" }) }
             }
-            v.details { v =>
+            v.el("details") { v =>
                 v.class("stage-directory")
-                v.summary { v =>
+                v.el("summary") { v =>
                     v.text("Stages")
                     v.span { v => v.class("setting-value"); v.text("${s.album.songs.len()}") }
                 }
                 for i in 0..s.album.songs.len() {
-                    v.button { v =>
-                        v.type_attr("button"); v.on_click(.Visit(i)); v.text(s.album.songs[i].title.clone())
+                    v.el("button") { v =>
+                        v.attr("type", "button"); v.on_click(.Visit(i)); v.text(s.album.songs[i].title.clone())
                     }
                 }
             }
-            v.details { v =>
+            v.el("details") { v =>
                 v.class("controls")
-                v.summary { v => v.text("Controls") }
+                v.el("summary") { v => v.text("Controls") }
                 v.div { v =>
                     v.class("desktop-controls")
-                    v.p { v => v.text("Move"); v.kbd { v => v.text("WASD / ↑↓←→") } }
+                    v.p { v => v.text("Move"); v.el("kbd") { v => v.text("WASD / ↑↓←→") } }
                     v.p { v => v.text("Look"); v.span { v => v.text("Mouse / drag") } }
-                    v.p { v => v.text("Turn"); v.kbd { v => v.text("Q / E") } }
-                    v.p { v => v.text("Jump"); v.kbd { v => v.text("Space") } }
-                    v.p { v => v.text("Video fullscreen"); v.kbd { v => v.text("F") } }
-                    v.p { v => v.text("Pause"); v.kbd { v => v.text("Esc") } }
+                    v.p { v => v.text("Turn"); v.el("kbd") { v => v.text("Q / E") } }
+                    v.p { v => v.text("Jump"); v.el("kbd") { v => v.text("Space") } }
+                    v.p { v => v.text("Video fullscreen"); v.el("kbd") { v => v.text("F") } }
+                    v.p { v => v.text("Pause"); v.el("kbd") { v => v.text("Esc") } }
                 }
                 v.div { v =>
                     v.class("touch-controls")
@@ -185,8 +188,8 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.p { v => v.text("Look"); v.span { v => v.text("Drag") } }
                 }
             }
-            v.button { v =>
-                v.id("resume"); v.class("primary"); v.type_attr("button"); v.on_click(.Enter); v.text("Resume")
+            v.el("button") { v =>
+                v.attr("id", "resume"); v.class("primary"); v.attr("type", "button"); v.on_click(.Enter); v.text("Resume")
             }
         }
     }

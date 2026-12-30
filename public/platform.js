@@ -1,4 +1,5 @@
 // Browser-only bridge for blood-web hooks. World, movement, mix curves, and UI live in Blood.
+import { registerPlatform } from "./bridge.js";
 const rigs = new WeakMap();
 
 export function bandLevels(bytes, sampleRate, fftSize) {
@@ -113,9 +114,15 @@ const hook = {
     const signal = rig.abort.signal;
     const canvas = el.querySelector("#world");
     document.addEventListener("pointerlockchange", () => {
-      const locked = document.pointerLockElement === canvas;
-      const focused = !document.hidden && document.hasFocus();
-      ctx.push("lock", locked ? "1" : focused ? "0" : "background");
+      const report = () => {
+        if (signal.aborted) return;
+        const locked = document.pointerLockElement === canvas;
+        const focused = !document.hidden && document.hasFocus();
+        ctx.push("lock", locked ? "1" : focused ? "0" : "background");
+      };
+      // Give native tab/fullscreen focus transitions time to settle before pausing.
+      if (document.pointerLockElement === canvas) report();
+      else setTimeout(report, 100);
     }, { signal });
     document.addEventListener("fullscreenchange", () => {
       const active = !!rig.videoEl && document.fullscreenElement === rig.videoEl;
@@ -151,11 +158,12 @@ const hook = {
         if (!ev.repeat && rig.videoEl?.requestFullscreen) fullscreen(rig, document.fullscreenElement !== rig.videoEl);
         return;
       }
-      if ((ev.key === "Escape" || ev.code === "Escape") && rig.started && !rig.paused && !document.fullscreenElement) {
+      if ((ev.key === "Escape" || ev.code === "Escape") && rig.started && !rig.paused) {
         // The same Escape must not both open the dialog and trigger its native cancel action.
         ev.preventDefault();
-        ev.stopPropagation();
-        ctx.push("pause");
+        ev.stopImmediatePropagation();
+        if (document.fullscreenElement === rig.videoEl && rig.videoEl) fullscreen(rig, false);
+        else if (!document.fullscreenElement) ctx.push("pause");
       }
     }, { capture: true, signal });
     window.addEventListener("keydown", (ev) => {
@@ -275,8 +283,7 @@ const hook = {
 };
 
 if (typeof window !== "undefined") {
-  window.__bw_hooks = window.__bw_hooks || {};
-  window.__bw_hooks["bush-platform"] = hook;
+  registerPlatform(hook);
 }
 
 export default hook;

@@ -1,30 +1,31 @@
 namespace bush
 
 pub fn food_path(d: str, color: str, mut v: web.View<Msg>) {
-    v.svg_el("path") { v => v.attr("d", d); v.attr("fill", color) }
+    v.el("path") { v => v.attr("d", d); v.attr("fill", color) }
 }
 
 pub fn held_food(food: Food, mut v: web.View<Msg>) {
     let eaten = bites_for(food.kind) - std.num.min(food.bites, bites_for(food.kind))
-    v.svg("0 0 320 300") { v =>
-        v.id("held-food"); v.class("held-food"); v.aria_hidden()
+    v.el("svg") { v =>
+        v.attr("viewBox", "0 0 320 300")
+        v.attr("id", "held-food"); v.class("held-food"); v.attr("aria-hidden", "true")
         v.attr("data-kind", "${food.kind}"); v.attr("data-bites", "${food.bites}")
-        v.svg_el("defs") { v =>
-            v.svg_el("mask") { v =>
-                v.id("held-bites"); v.attr("maskUnits", "userSpaceOnUse")
+        v.el("defs") { v =>
+            v.el("mask") { v =>
+                v.attr("id", "held-bites"); v.attr("maskUnits", "userSpaceOnUse")
                 v.attr("stroke", "none")
                 v.attr("x", "0"); v.attr("y", "0"); v.attr("width", "320"); v.attr("height", "300")
                 food_path("M0 0H320V300H0Z", "white", mut v)
                 for i in 0..eaten.to_u64() {
-                    v.svg_el("circle") { v =>
+                    v.el("circle") { v =>
                         v.attr("cx", match i { 0u64 => "235", 1u64 => "150", _ => "70" })
                         v.attr("cy", match i { 0u64 => "65", 1u64 => "30", _ => "75" })
                         v.attr("r", "44"); v.attr("fill", "black")
                     }
                 }
             }
-            v.svg_el("clipPath") { v =>
-                v.id("held-cup"); food_path("M95 30H230L214 188H111Z", "white", mut v)
+            v.el("clipPath") { v =>
+                v.attr("id", "held-cup"); food_path("M95 30H230L214 188H111Z", "white", mut v)
             }
         }
         // Hand behind the item, with the forearm entering from the bottom of the view.
@@ -32,14 +33,14 @@ pub fn held_food(food: Food, mut v: web.View<Msg>) {
         food_path("M231 300 185 202Q171 179 183 157L200 140Q212 137 221 154L238 193 292 300Z", "#dca780", mut v)
         if food.kind == 4u64 {
             food_path("M95 30H230L214 188Q162 201 111 188Z", "#bbd2cd", mut v)
-            v.svg_el("g") { v =>
+            v.el("g") { v =>
                 v.attr("clip-path", "url(#held-cup)")
                 let level = 40u64 + eaten.to_u64() * 28u64
-                v.svg_el("rect") { v =>
+                v.el("rect") { v =>
                     v.attr("x", "96"); v.attr("y", "$level"); v.attr("width", "134")
                     v.attr("height", "${190u64 - level}"); v.attr("fill", "#dc9a22")
                 }
-                v.svg_el("ellipse") { v =>
+                v.el("ellipse") { v =>
                     v.attr("cx", "162"); v.attr("cy", "$level"); v.attr("rx", "66"); v.attr("ry", "10")
                     v.attr("fill", "#fff0d3")
                 }
@@ -54,7 +55,7 @@ pub fn held_food(food: Food, mut v: web.View<Msg>) {
                 food_path("M50 126 69 169Q148 192 234 168L252 126Z", "#9da6aa", mut v)
                 food_path("M67 140 80 165M93 148 101 172M210 147 202 172M234 139 223 165", "none", mut v)
             }
-            v.svg_el("g") { v =>
+            v.el("g") { v =>
                 v.attr("mask", "url(#held-bites)")
                 if food.kind == 0u64 {
                     food_path("M50 113Q47 48 145 34Q241 34 252 113L241 145Q146 177 59 144Z", "#ba7528", mut v)

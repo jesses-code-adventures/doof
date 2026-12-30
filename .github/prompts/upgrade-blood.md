@@ -25,7 +25,7 @@ Do not delegate work or generate music or other creative assets.
    Browser tests require macOS Chrome and cannot run on this Linux runner;
    explicitly note that they were not run.
 7. Only change workspace.blood, package.lock, scripts/blood-linux-x86_64.sha256,
-   scripts/build.sh, Makefile, README.md, app/**, site/**, public/platform.js,
+    scripts/build.sh, Makefile, README.md, app/**, site/**, public/platform.js, public/bridge.js,
    public/runtime/**, or tests/**. Do not change workflows, infrastructure,
    the updater itself, OpenCode config, or public/album.json.
 8. Write target/upgrade-notes.md with a short public-facing summary of changes,

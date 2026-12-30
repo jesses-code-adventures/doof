@@ -21,7 +21,7 @@ test "actor instances preserve crowd placement, roles and always-on song phase" 
 
 test "actor buffers are reused and rebuilt with the GPU context" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
-    let g = web.GpuBuf.new()
+    let g = web.GpuBuffer.new()
     draw_people(mut s, mut g, true)
     assert s.actor_capacity == actor_instances(s).len() * 32u64
     let capacity = s.actor_capacity

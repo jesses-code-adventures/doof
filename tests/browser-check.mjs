@@ -51,7 +51,7 @@ run: try {
     const end = performance.now() + 20000;
     const check = () => {
       if (${expression}) return resolve(true);
-      if (performance.now() > end) return reject(new Error("Timed out: " + ${JSON.stringify(expression)}));
+      if (performance.now() > end) return reject(new Error("Timed out: " + ${JSON.stringify(expression)} + "; recent host events: " + JSON.stringify(window.__hostEvents)));
       setTimeout(check, 100);
     }; check();
   })`);
@@ -60,16 +60,30 @@ run: try {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...p });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...p });
   };
+  const escape = async () => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  };
   await send("Runtime.enable");
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[]; window.__renderPasses=[]; window.__actors=[];
+    window.__hostEvents = [];
+    document.addEventListener("input", e => {
+      if(e.target.id !== "host-events") return;
+      const m=JSON.parse(e.target.value);
+      if(m.kind===9 && /platform\\n(lock|fullscreen|pause)\\n/.test(m.payload) || m.kind===3 && m.payload.startsWith("Escape")){
+        __hostEvents.push(m); if(__hostEvents.length>30)__hostEvents.shift();
+      }
+    }, true);
     const caps=window.__bw_caps ||= {};
     let gpu;
     Object.defineProperty(caps,"gpu",{configurable:true,get(){return gpu},set(fn){
       gpu=(canvas,bytes,...rest)=>{
-        const frame=bytes.slice();
-        window.__replayFrame=()=>fn(canvas,frame,...rest);
+        if(canvas.tagName==="CANVAS"){
+          const frame=bytes.slice();
+          window.__replayFrame=()=>fn(canvas,frame,...rest);
+        }
         return fn(canvas,bytes,...rest);
       };
     }});
@@ -118,7 +132,7 @@ run: try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Page.navigate", { url: baseURL });
-  await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+   await wait("window.__media?.length === 6 && document.querySelector('[data-bw-hydrated=\"1\"]')");
   let image;
   if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
@@ -255,10 +269,6 @@ run: try {
   console.log("Roaming passed: an audience member leaves their place and changes world position while walking.");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   await wait("__worldUniform('u_reactive')===1 && __worldUniform('u_motion')===1");
-  const escape = async () => {
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  };
   await escape();
   await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
   await escape();
@@ -346,7 +356,8 @@ run: try {
     await wait("document.hidden");
     await evaluate("new Promise(r=>setTimeout(r,500))");
     assert.ok(await evaluate("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused) && __contexts[0].state==='running'"),
-      "switching tabs must keep the existing mix and all stage media playing");
+      "switching tabs must keep the existing mix and all stage media playing: " +
+      JSON.stringify(await evaluate("({menu:document.querySelector('#pause-menu').open,media:__media.map(m=>m.paused),audio:__contexts[0].state,events:__hostEvents})")));
     assert.ok(await evaluate(`__media.every((m,i)=>m.currentTime>${JSON.stringify(backgroundTimes)}[i])`),
       "media clocks must advance while the tab is hidden");
   } finally {
@@ -374,7 +385,7 @@ run: try {
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Page.navigate", { url: baseURL });
-  await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+   await wait("window.__media?.length === 6 && document.querySelector('[data-bw-hydrated=\"1\"]')");
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false && document.querySelector('#joystick')");
   await wait("__actors[0]?.[6]>0");
@@ -395,7 +406,7 @@ run: try {
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: baseURL });
-  await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+   await wait("window.__media?.length === 6 && document.querySelector('[data-bw-hydrated=\"1\"]')");
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false");
   const key = async (code, down) => send("Input.dispatchKeyEvent", {
@@ -423,7 +434,7 @@ run: try {
   };
   for (let truck = 0; truck < 4; truck++) {
     if (truck) {
-      await click(".quiet-button");
+      await escape();
       await wait("document.querySelector('#pause-menu').open");
       await click(".stage-directory summary");
       await click(`.stage-directory button:nth-of-type(${truck + 1})`);

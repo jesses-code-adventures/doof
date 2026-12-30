@@ -152,6 +152,44 @@ class Deployment(unittest.TestCase):
         with self.assertRaises(ValueError):
             deploy.package_release(dist, self.root / "release")
 
+    def test_release_rewrites_nested_and_lazy_js_imports_before_hashing(self):
+        dist, out = self.root / "dist", self.root / "release"
+        (dist / "runtime").mkdir(parents=True)
+        (dist / "album.json").write_text('{"songs":[]}')
+        (dist / "index.html").write_text('<script type="module" src="/platform.js"></script>')
+        (dist / "platform.js").write_text('import { bridge } from "./bridge.js"; import("./runtime/net.js");')
+        (dist / "bridge.js").write_text('import "./runtime/gpu.js"; export const bridge = 1;')
+        (dist / "runtime/gpu.js").write_text('export const gpu = 1;')
+        (dist / "runtime/net.js").write_text('export const net = 1;')
+        objects = deploy.package_release(dist, out)
+        keys = {Path(obj["key"]).name: obj["key"] for obj in objects}
+        platform = (out / keys["platform.js"]).read_text()
+        bridge = (out / keys["bridge.js"]).read_text()
+        self.assertIn(f'from "/{keys["bridge.js"]}"', platform)
+        self.assertIn(f'import("/{keys["net.js"]}")', platform)
+        self.assertIn(f'import "/{keys["gpu.js"]}"', bridge)
+        self.assertIn(f'/{keys["platform.js"]}', (out / "index.html").read_text())
+        for obj in objects:
+            self.assertEqual(deploy.digest(out / obj["key"]), obj["key"].split("/")[1])
+        (dist / "runtime/gpu.js").write_text('export const gpu = 2;')
+        updated = deploy.package_release(dist, self.root / "release-updated")
+        new_keys = {Path(obj["key"]).name: obj["key"] for obj in updated}
+        self.assertNotEqual(keys["bridge.js"], new_keys["bridge.js"])
+        self.assertNotEqual(keys["platform.js"], new_keys["platform.js"])
+        self.assertEqual(keys["net.js"], new_keys["net.js"])
+
+    def test_release_rejects_missing_and_circular_js_imports(self):
+        dist = self.root / "dist"
+        dist.mkdir()
+        (dist / "album.json").write_text('{"songs":[]}')
+        (dist / "index.html").write_text('<script src="/a.js"></script>')
+        (dist / "a.js").write_text('import "./b.js";')
+        with self.assertRaisesRegex(ValueError, "Missing JavaScript import"):
+            deploy.package_release(dist, self.root / "release")
+        (dist / "b.js").write_text('import "./a.js";')
+        with self.assertRaisesRegex(ValueError, "Circular JavaScript imports"):
+            deploy.package_release(dist, self.root / "release")
+
     def test_github_role_can_publish_site_only_from_main(self):
         resources = json.loads((deploy.ROOT / "infra/doof.json").read_text())["Resources"]
         role = resources["DeployRole"]["Properties"]

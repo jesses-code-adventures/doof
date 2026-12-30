@@ -8,7 +8,7 @@ import subprocess
 
 FILES = {
     "workspace.blood", "package.lock", "scripts/blood-linux-x86_64.sha256",
-    "scripts/build.sh", "Makefile", "README.md", "public/platform.js",
+    "scripts/build.sh", "Makefile", "README.md", "public/platform.js", "public/bridge.js",
 }
 PREFIXES = ("app/", "site/", "public/runtime/", "tests/")
 
@@ -27,7 +27,11 @@ def check_targets(root, plan):
     if (root / "scripts/blood-linux-x86_64.sha256").read_text().strip() != plan["blood_sha256"]:
         raise ValueError("Upgrade changed the expected compiler checksum")
     for file, field in [("app/package.blood", "rev"), ("site/package.blood", "rev"), ("package.lock", "commit")]:
-        revisions = re.findall(rf'\b{field}:\s*"([0-9a-f]{{40}})"', (root / file).read_text())
+        text = (root / file).read_text()
+        if file == "package.lock":
+            text = "\n".join(block for block in re.findall(r"LockedDep\s*\{[^}]*\}", text)
+                             if re.search(r'\burl:\s*"https://github.com/anomalyco/blood-web\.git"', block))
+        revisions = re.findall(rf'\b{field}:\s*"([0-9a-f]{{40}})"', text)
         if not revisions or any(rev != plan["blood_web_commit"] for rev in revisions):
             raise ValueError(f"{file} does not pin the requested blood-web commit")
 

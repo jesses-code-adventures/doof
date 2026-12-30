@@ -81,7 +81,7 @@ class Upgrades(unittest.TestCase):
 
     def test_patch_scope_protects_workflows_infra_media_and_the_guard_itself(self):
         for path in ["workspace.blood", "app/world.blood", "site/main.blood", "public/runtime/blood-gpu.js",
-                     "tests/new_test.py", "scripts/blood-linux-x86_64.sha256"]:
+                     "public/bridge.js", "tests/new_test.py", "scripts/blood-linux-x86_64.sha256"]:
             self.assertTrue(scope.allowed(path), path)
         for path in [".github/workflows/deploy.yml", "infra/doof.json", "public/album.json",
                      ".opencode/opencode.json", "scripts/check-upgrade-patch.py",
@@ -102,7 +102,12 @@ class Upgrades(unittest.TestCase):
         (self.root / "workspace.blood").write_text('toolchain: "0.0.26"')
         (self.root / "scripts/blood-linux-x86_64.sha256").write_text("c" * 64)
         for file, field in [("app/package.blood", "rev"), ("site/package.blood", "rev"), ("package.lock", "commit")]:
-            (self.root / file).write_text(f'{field}: "{"d" * 40}"')
+            text = f'{field}: "{"d" * 40}"'
+            if file == "package.lock":
+                text = 'LockedDep { url: "https://github.com/anomalyco/blood-web.git" ' + text + ' }'
+            (self.root / file).write_text(text)
+        with (self.root / "package.lock").open("a") as lock:
+            lock.write('\nLockedDep { name: "motion" url: "https://github.com/anomalyco/blood.git" commit: "' + "e" * 40 + '" }')
         scope.check_targets(self.root, plan)
         (self.root / "workspace.blood").write_text('toolchain: "0.0.25"')
         with self.assertRaises(ValueError):

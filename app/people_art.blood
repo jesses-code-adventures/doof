@@ -57,7 +57,7 @@ pub fn actor_instances(s: State) -> Vec<Actor> {
     actors
 }
 
-pub fn draw_people(mut s: State, mut g: web.GpuBuf, fresh: bool) {
+pub fn draw_people(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     let actors = actor_instances(s)
     if actors.is_empty() { return }
     let bytes = std.bytes.Bytes.new()

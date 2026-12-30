@@ -2,6 +2,7 @@ namespace bush
 
 pub const EYE_HEIGHT: f32 = 1.72
 
+@derive(web.Wire)
 pub struct State {
     pub album: Album
     pub stages: Vec<Stage> = []
@@ -69,8 +70,8 @@ pub struct State {
     pub tree_z: f32 = 1000000.0
 }
 
-@derive(Copy, Eq)
-pub enum Msg { Enter, Pause, Volume, ControlKey, Mute, Quality, Lighting, Bite, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp }
+@derive(Eq)
+pub enum Msg { Enter, Pause, Volume, Mute, Quality, Lighting, Bite, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp, Host(str), Value(str) }
 
 pub fn new_state(raw: str) -> State {
     let a = parse_album(raw) catch { BadConfig { message } =>
@@ -113,14 +114,8 @@ pub struct SoundFrame {
 pub struct Look { pub dx: f32, pub dy: f32 }
 
 pub fn init(mut s: State, mut cmds: web.Cmds<Msg>) {
-    cmds.observe_resize(1u32, "#world")
-    cmds.subscribe(2u32, "keydown")
-    cmds.subscribe(3u32, "keyup")
-    cmds.subscribe(4u32, "blur")
-    cmds.subscribe(5u32, "visibility")
-    cmds.match_media(6u32, "(prefers-reduced-motion: reduce)")
-    cmds.storage_get(7u32, "bush-volume")
     paint(mut s, mut cmds)
+    port(mut cmds, r#"{"kind":"mount"}"#)
     wake(mut s, mut cmds)
 }
 
@@ -130,7 +125,7 @@ pub fn configure(s: State, mut cmds: web.Cmds<Msg>) {
         let p = s.stages[i].center
         stages.push(AudioStage { x: p.x, z: p.z, file: s.album.songs[i].file.clone(), title: s.album.songs[i].title.clone(), video: s.album.songs[i].video.clone() })
     }
-    cmds.port("platform", std.json.encode(Configure { stages: move stages }))
+    port(mut cmds, std.json.encode(Configure { stages: move stages }))
 }
 
 pub fn sound(s: State, mut cmds: web.Cmds<Msg>) {
@@ -139,7 +134,7 @@ pub fn sound(s: State, mut cmds: web.Cmds<Msg>) {
         let d = distance(s.pos, s.stages[i].center)
         voices.push(Voice { gain: stage_gain(d), cutoff: bass_cutoff(d) })
     }
-    cmds.port("platform", std.json.encode(SoundFrame {
+    port(mut cmds, std.json.encode(SoundFrame {
         x: s.pos.x, y: EYE_HEIGHT + s.jump_height, z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
         paused: s.paused, voices: move voices,
     }))
@@ -157,9 +152,9 @@ pub fn enter(mut s: State, mut cmds: web.Cmds<Msg>) {
     s.entered = true; s.paused = false
     clear_input(mut s)
     update_screen(mut s, mut cmds)
-    cmds.port("platform", r#"{"kind":"start"}"#)
+    port(mut cmds, r#"{"kind":"start"}"#)
     sound(s, mut cmds)
-    cmds.focus_sel("#world")
+    port(mut cmds, r#"{"kind":"focus"}"#)
     wake(mut s, mut cmds)
 }
 
@@ -171,21 +166,18 @@ pub fn pause(mut s: State, mut cmds: web.Cmds<Msg>) {
     sound(s, mut cmds)
 }
 
-pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -> bool {
+pub fn on(mut s: State, move msg: Msg, ev: Event, mut cmds: web.Cmds<Msg>) -> bool {
     match msg {
         .Enter => enter(mut s, mut cmds),
         .Pause => pause(mut s, mut cmds),
         .Mute => { s.muted = !s.muted; sound(s, mut cmds) },
         .Bite => { if s.entered && !s.paused { bite(mut s) } },
-        .ControlKey => {
-            let k = web.KeyEvent.parse(ev.value)
-            if k.code != "Escape" && k.key != "Escape" { cmds.stop_propagation() }
-        },
+        .Host(_) | .Value(_) => {},
         .Volume => {
             let v = std.num.parse_f64(ev.value) ?? 45.0
             s.volume = std.f32.max(0.0, std.f32.min(1.0, v.to_f32() / 100.0))
             s.muted = false
-            cmds.storage_set("bush-volume", "${s.volume}")
+            port(mut cmds, std.json.encode(VolumeCmd { value: s.volume }))
             sound(s, mut cmds)
         },
         .Quality => {
@@ -203,41 +195,42 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -
             }
         },
         .Down => {
+            let p = PointerEvent.parse(ev.value)
+            if p.touch { s.locked = false }
             if !s.paused && s.locked && s.food is .Some(_) {
                 bite(mut s)
             } else if !s.paused && !s.locked {
-                let p = web.PointerEvent.parse(ev.value)
                 s.dragging = true; s.drag_id = p.pointer_id
                 s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
-                cmds.pointer_capture_sel("#world", p.pointer_id, true)
+                capture_pointer(mut cmds, "#world", p.pointer_id, true)
             }
         },
         .Move => {
-            let p = web.PointerEvent.parse(ev.value)
+            let p = PointerEvent.parse(ev.value)
             if s.dragging && p.pointer_id == s.drag_id && !s.locked && !s.paused {
                 look(mut s, p.client_x.to_f32() - s.drag_x, p.client_y.to_f32() - s.drag_y)
                 s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
             }
         },
         .Up => {
-            cmds.pointer_capture_sel("#world", s.drag_id, false)
+            capture_pointer(mut cmds, "#world", s.drag_id, false)
             s.dragging = false
         },
         .JoyDown | .JoyMove => {
-            let p = web.PointerEvent.parse(ev.value)
+            let p = PointerEvent.parse(ev.value)
             if !s.paused && (msg is .JoyDown && !s.joy_active || s.joy_active && p.pointer_id == s.joy_id) {
                 s.joy_active = true; s.joy_id = p.pointer_id
                 let x = (p.x.to_f32() / std.f32.max(1.0, p.width.to_f32()) - 0.5) * 2.0
                 let z = (0.5 - p.y.to_f32() / std.f32.max(1.0, p.height.to_f32())) * 2.0
                 let len = std.f32.max(1.0, std.f32.sqrt(x * x + z * z))
                 s.joystick = Point { x: x / len, z: z / len }
-                cmds.pointer_capture_sel("#joystick", p.pointer_id, true)
+                capture_pointer(mut cmds, "#joystick", p.pointer_id, true)
             }
         },
         .JoyUp => {
-            let p = web.PointerEvent.parse(ev.value)
+            let p = PointerEvent.parse(ev.value)
             if p.pointer_id == s.joy_id {
-                cmds.pointer_capture_sel("#joystick", s.joy_id, false)
+                capture_pointer(mut cmds, "#joystick", s.joy_id, false)
                 s.joy_active = false; s.joystick = Point { x: 0.0, z: 0.0 }
             }
         },
@@ -279,7 +272,7 @@ pub fn walk(mut s: State, dt: f32) {
 pub fn wake(mut s: State, mut cmds: web.Cmds<Msg>) {
     if !s.raf_pending && !s.paused && !s.hidden && !s.gpu_lost {
         s.raf_pending = true
-        cmds.raf(8u32)
+        port(mut cmds, r#"{"kind":"raf"}"#)
     }
 }
 
@@ -296,7 +289,7 @@ pub fn find_screen_stage(s: State) -> Option<u64> {
 
 pub fn set_fullscreen(mut s: State, on: bool, mut cmds: web.Cmds<Msg>) {
     s.fullscreen = on
-    cmds.port("platform", std.json.encode(FullscreenCmd { on }))
+    port(mut cmds, std.json.encode(FullscreenCmd { on }))
 }
 
 // Drives video playback when a stage with a video is nearby; the shader draws it on the stage itself.
@@ -304,7 +297,7 @@ pub fn update_screen(mut s: State, mut cmds: web.Cmds<Msg>) {
     let found: Option<u64> = if s.entered && !s.paused { find_screen_stage(s) } else { .None }
     if found != s.screen_stage {
         s.screen_stage = found
-        cmds.port("platform", std.json.encode(VideoCmd { visible: found is .Some(_), stage: found ?? 0u64 }))
+        port(mut cmds, std.json.encode(VideoCmd { visible: found is .Some(_), stage: found ?? 0u64 }))
         if found is .None && s.fullscreen { set_fullscreen(mut s, false, mut cmds) }
     }
 }
@@ -320,14 +313,14 @@ pub fn step_lights(mut s: State, dt: f32) {
 }
 
 pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmds<Msg>) -> bool {
-    if kind == web.HOST_RESIZE.to_u32() {
-        let r = web.ResizeEvent.parse(payload)
+    if kind == HOST_RESIZE.to_u32() {
+        let r = ResizeEvent.parse(payload)
         s.width = std.f32.max(1.0, r.width.to_f32()); s.height = std.f32.max(1.0, r.height.to_f32())
         paint(mut s, mut cmds)
-    } else if kind == web.HOST_RAF.to_u32() {
+    } else if kind == HOST_RAF.to_u32() {
         s.raf_pending = false
         if s.hidden || s.gpu_lost { return false }
-        let f = web.FrameEvent.parse(payload)
+        let f = FrameEvent.parse(payload)
         if f.dt_ms > 0.0 && f.dt_ms <= 1000.0 {
             let ms = f.dt_ms.to_f32()
             if s.fps <= 0.0 { s.fps = 1000.0 / ms }
@@ -360,8 +353,9 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         wake(mut s, mut cmds)
         if s.hud_elapsed >= 0.4 { s.hud_elapsed = 0.0; update_hud(mut s); return true }
         return false
-    } else if kind == web.HOST_WINDOW_KEY.to_u32() {
-        let k = web.KeyEvent.parse(payload)
+    } else if kind == HOST_WINDOW_KEY.to_u32() {
+        let k = KeyEvent.parse(payload)
+        if k.composing { return false }
         let key = if k.code.is_empty() { k.key.clone() } else { k.code.clone() }
         let down = req == 2u32
         if key == "Escape" && down && !k.repeat && s.entered {
@@ -397,24 +391,31 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             },
             _ => {},
         }
-    } else if kind == web.HOST_WINDOW_BLUR.to_u32() {
+    } else if kind == HOST_WINDOW_BLUR.to_u32() {
         clear_input(mut s)
-    } else if kind == web.HOST_VISIBILITY_CHANGE.to_u32() {
+    } else if kind == HOST_VISIBILITY_CHANGE.to_u32() {
         s.hidden = payload == "0"
         if s.hidden { clear_input(mut s) } else { wake(mut s, mut cmds) }
         return true
-    } else if kind == web.HOST_MEDIA.to_u32() {
+    } else if kind == HOST_MEDIA.to_u32() {
         s.reduced = payload == "1"
-    } else if kind == web.HOST_STORAGE.to_u32() {
+    } else if kind == HOST_STORAGE.to_u32() {
         let v = std.num.parse_f64(payload) ?? 0.45
         if std.f64.is_finite(v) && v >= 0.0 && v <= 1.0 { s.volume = v.to_f32() }
         sound(s, mut cmds); return true
-    } else if kind == web.HOST_GPU_CONTEXT_LOST.to_u32() {
+    } else if kind == HOST_GPU_CONTEXT_LOST.to_u32() {
         s.gpu_lost = payload != "0"; s.ready = false
         if s.gpu_lost { pause(mut s, mut cmds) } else { paint(mut s, mut cmds); wake(mut s, mut cmds) }
         return true
-    } else if kind == web.HOST_PORT.to_u32() {
-        let p = web.PortEvent.parse(payload)
+    } else if kind == HOST_POINTER.to_u32() {
+        let msg: Msg = match req {
+            0u32 => .Down, 1u32 => .Move, 2u32 => .Up,
+            3u32 => .JoyDown, 4u32 => .JoyMove, 5u32 => .JoyUp,
+            _ => return false,
+        }
+        return on(mut s, move msg, Event { value: payload.clone() }, mut cmds)
+    } else if kind == HOST_PORT.to_u32() {
+        let p = PortEvent.parse(payload)
         if p.event == "ready" { configure(s, mut cmds) }
         else if p.event == "localdev" { s.dev = true; return false }
         else if p.event == "resume" { enter(mut s, mut cmds); return true }

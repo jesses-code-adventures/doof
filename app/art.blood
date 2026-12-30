@@ -22,7 +22,7 @@ pub fn step_render_scale(mut s: State, dt_ms: f32) {
 pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     if s.gpu_lost { return }
     s.near_truck = nearest_truck(s.pos, s.trucks)
-    let g = web.GpuBuf.new()
+    let g = web.GpuBuffer.new()
     let pixels = if s.low_quality { 260000.0 } else { 650000.0 }
     let near_scale = std.f32.min(1.0, std.f32.sqrt(pixels / (s.width * s.height)))
     let scale = near_scale * s.render_scale
@@ -62,10 +62,10 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.use_program(3u32)
     upload_scene(mut s, mut g, false)
     draw_people(mut s, mut g, fresh)
-    cmds.gpu_owned("#world", g.to_vec())
+    cmds.gpu("#world", g.to_vec())
 }
 
-pub fn upload_scene(mut s: State, mut g: web.GpuBuf, fresh: bool) {
+pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     g.uniform_2f("u_resolution", s.width, s.height)
     g.uniform_3f("u_eye", s.pos.x, EYE_HEIGHT + s.jump_height, s.pos.z)
     g.uniform_2f("u_look", s.yaw, s.pitch)

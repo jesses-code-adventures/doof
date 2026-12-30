@@ -9,17 +9,17 @@ Package {
             name: "web"
             source: .Git {
                 url: "https://github.com/anomalyco/blood-web.git"
-                rev: "0cad9e775519704e4b986a0b8c9a15ffa6078bd4"
+                rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687"
                 path: "pkg/web"
             }
             caps: []
         }
         Dep {
-            name: "web_build"
+            name: "web.build"
             source: .Git {
                 url: "https://github.com/anomalyco/blood-web.git"
-                rev: "0cad9e775519704e4b986a0b8c9a15ffa6078bd4"
-                path: "pkg/web_build"
+                rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687"
+                path: "pkg/web/build"
             }
             caps: [.Fs, .Stdio]
         }

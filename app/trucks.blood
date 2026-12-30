@@ -3,11 +3,11 @@ namespace bush
 pub const TRUCK_REACH: f32 = 3.6
 
 // Food kinds: 0 pie, 1 sausage roll, 2 curry, 3 egg-and-bacon roll, 4 beer.
-@derive(Copy, Eq)
+@derive(Copy, Eq, web.Wire)
 pub struct Food { pub kind: u64, pub bites: u8 }
 
 // Truck kinds: 0 pies & sausage rolls, 1 Nepalese curry, 2 egg-and-bacon, 3 beer.
-@derive(Copy)
+@derive(Copy, web.Wire)
 pub struct Truck { pub pos: Point, pub yaw: f32, pub kind: u64 }
 
 pub fn bites_for(kind: u64) -> u8 { if kind == 4u64 { 5u8 } else { 4u8 } }

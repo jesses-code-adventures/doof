@@ -17,15 +17,15 @@ test "clouds drift gently with reduced motion and stop while paused" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.entered = true; s.paused = false; s.reduced = true
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
     assert s.time == 0.0
     assert s.cloud_time > 0.0 && s.cloud_time < 0.02
     let before = s.cloud_time
     s.paused = true
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
     assert s.cloud_time == before
     s.paused = false; s.reduced = false
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1100,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1100,50", mut cmds)
     assert std.f32.abs(s.cloud_time - before - 0.05) < 0.00001
     assert s.time == 0.05
 }

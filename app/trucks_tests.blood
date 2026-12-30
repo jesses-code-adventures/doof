@@ -47,15 +47,15 @@ test "captured clicks and the eat button consume, dragging and pausing do not" {
     let cmds = web.Cmds.new<Msg>()
     s.entered = true; s.paused = false; s.locked = true
     s.food = .Some(Food { kind: 0u64, bites: 4u8 })
-    let _ = on(mut s, .Down, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Down, Event.empty(), mut cmds)
     assert s.food == .Some(Food { kind: 0u64, bites: 3u8 })
-    let _ = on(mut s, .Bite, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Bite, Event.empty(), mut cmds)
     assert s.food == .Some(Food { kind: 0u64, bites: 2u8 })
     s.locked = false
-    let _ = on(mut s, .Down, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Down, Event.empty(), mut cmds)
     assert s.dragging && s.food == .Some(Food { kind: 0u64, bites: 2u8 })
     s.paused = true
-    let _ = on(mut s, .Bite, web.Event.empty(), mut cmds)
-    let _ = on(mut s, .Down, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Bite, Event.empty(), mut cmds)
+    let _ = on(mut s, .Down, Event.empty(), mut cmds)
     assert s.food == .Some(Food { kind: 0u64, bites: 2u8 })
 }

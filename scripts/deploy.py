@@ -211,6 +211,8 @@ def package_release(dist, out):
                 raise ValueError("Run make media before releasing: album media must use HTTPS URLs.")
     html = (dist / "index.html").read_text()
     objects = []
+    keys, visiting = {}, set()
+    files = {}
     for path in sorted(dist.rglob("*")):
         if not path.is_file() or path.name in ("index.html", "_headers"):
             continue
@@ -218,15 +220,46 @@ def package_release(dist, out):
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if relative.parts[0] in ("audio", "music") or content_type.startswith(("audio/", "video/")):
             continue  # Do not publish old local media left behind by earlier builds.
-        key = f"assets/{digest(path)}/{relative.as_posix()}"
+        files[path.resolve()] = (relative, content_type)
+
+    def asset(path):
+        if path in keys:
+            return keys[path]
+        if path in visiting:
+            raise ValueError(f"Circular JavaScript imports: {path.name}")
+        visiting.add(path)
+        relative, content_type = files[path]
+        data = path.read_bytes()
+        if path.suffix == ".js":
+            def rewrite(match):
+                prefix, quote_char, specifier = match.groups()
+                url = urlsplit(specifier)
+                if url.scheme or url.netloc or not specifier.startswith((".", "/")):
+                    return match.group()
+                imported = ((dist / url.path.lstrip("/")) if url.path.startswith("/")
+                            else path.parent / url.path).resolve()
+                if imported not in files:
+                    raise ValueError(f"Missing JavaScript import in {relative}: {specifier}")
+                suffix = ("?" + url.query if url.query else "") + ("#" + url.fragment if url.fragment else "")
+                return f"{prefix}{quote_char}/{asset(imported)}{suffix}{quote_char}"
+            # shortcut: our static/from/dynamic import strings only; use a parser if module syntax grows.
+            data = re.sub(r"""(\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(["'])([^"'\s]+)\2""",
+                          rewrite, data.decode()).encode()
+        key = f"assets/{hashlib.sha256(data).hexdigest()}/{relative.as_posix()}"
         destination = out / key
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(path.read_bytes())
-        for quote_char in ('"', "'"):
-            html = html.replace(f"{quote_char}/{relative.as_posix()}{quote_char}", f"{quote_char}/{key}{quote_char}")
+        destination.write_bytes(data)
         if path.suffix == ".wasm":
             content_type = "application/wasm"
         objects.append({"key": key, "content_type": content_type})
+        keys[path] = key
+        visiting.remove(path)
+        return key
+
+    for path, (relative, _) in files.items():
+        key = asset(path)
+        for quote_char in ('"', "'"):
+            html = html.replace(f"{quote_char}/{relative.as_posix()}{quote_char}", f"{quote_char}/{key}{quote_char}")
     out.mkdir(parents=True, exist_ok=True)
     (out / "index.html").write_text(html)
     write_json(out / "manifest.json", objects)

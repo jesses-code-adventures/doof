@@ -35,7 +35,7 @@ pub fn valid_look(look: str) -> bool {
     }
 }
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, web.Wire)
 pub struct MediaClock { pub seconds: f32 = 0.0, pub duration: f32 = 0.0, pub playing: bool = false }
 
 @derive(Copy)

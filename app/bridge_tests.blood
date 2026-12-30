@@ -1,0 +1,50 @@
+namespace bush
+
+test "v4 host input routes keys and volume and rejects malformed notifications" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false
+    let cmds = web.Cmds.new<Msg>()
+    reduce(mut s, .Host(std.json.encode(HostEvent { kind: HOST_WINDOW_KEY.to_u32(), req: 2u32, payload: "w\tKeyW\t0\t0\t0" })), mut cmds)
+    assert s.forward && cmds.is_skip_draw()
+    reduce(mut s, .Host(std.json.encode(HostEvent { kind: HOST_WINDOW_KEY.to_u32(), req: 3u32, payload: "w\tKeyW\t0\t0\t0" })), mut cmds)
+    assert !s.forward
+    reduce(mut s, .Host("not JSON"), mut cmds)
+    assert !s.forward && !s.paused
+    reduce(mut s, .Value("75"), mut cmds)
+    assert s.volume == 0.75 && !s.muted
+    reduce(mut s, .Host(std.json.encode(HostEvent { kind: HOST_WINDOW_KEY.to_u32(), req: 2u32, payload: "w\tKeyW\t0\t0\t1" })), mut cmds)
+    assert !s.forward
+}
+
+test "platform payload parsers preserve pointer identity and multiline port data" {
+    let p = PointerEvent.parse("10,20,110,220,100,200,7")
+    assert p.x == 10.0 && p.y == 20.0 && p.client_x == 110.0 && p.client_y == 220.0
+    assert p.width == 100.0 && p.height == 200.0 && p.pointer_id == 7u32
+    assert PointerEvent.parse("").pointer_id == 0u32
+    let port_event = PortEvent.parse("platform\nerror\nfirst line\nsecond line")
+    assert port_event.event == "error" && port_event.data == "first line\nsecond line"
+    assert PortEvent.parse("").data.is_empty()
+}
+
+test "v4 state wire roundtrip preserves world and listening state" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One","timeline":{"bpm":78}}]}"#)
+    s.volume = 0.3; s.entered = true; s.paused = false
+    s.food = .Some(Food { kind: 4u64, bites: 2u8 })
+    let restored = web.decode<State>(web.encode(s)) catch { _ => { assert false; return } }
+    assert restored.album.title == "Night" && restored.album.songs[0].title == "One"
+    assert restored.album.songs[0].timeline is .Some(timeline) && timeline.bpm == 78.0
+    assert restored.volume == 0.3 && restored.entered && !restored.paused
+    assert restored.stages.len() == s.stages.len() && restored.roamers.len() == s.roamers.len()
+    assert restored.food == s.food
+}
+
+test "touch can start looking with food while a desktop mouse is captured" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false; s.locked = true
+    s.food = .Some(Food { kind: 0u64, bites: 4u8 })
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 0u32, "10,20,110,220,100,200,7,touch", mut cmds)
+    assert !s.locked && s.dragging && s.food == .Some(Food { kind: 0u64, bites: 4u8 })
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 1u32, "20,20,120,220,100,200,7,touch", mut cmds)
+    assert s.yaw > 0.0 && !s.paused
+}

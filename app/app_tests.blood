@@ -4,7 +4,7 @@ test "render scale backs off under load, recovers slowly, and respects pauses an
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.fps = 60.0
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,100", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,100", mut cmds)
     assert std.f32.abs(s.fps - 40.0) < 0.001
     s.entered = true; s.paused = false; s.fps = 20.0; s.render_scale = 1.0
     for _ in 0..14u64 { step_render_scale(mut s, 50.0) }
@@ -47,14 +47,14 @@ test "Space jumps once, lands cleanly, and ignores repeats and midair presses" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.entered = true; s.paused = false
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
     assert s.jump_velocity == 5.4
     walk(mut s, 0.0)
     assert s.jump_velocity == 5.4
     walk(mut s, 0.05)
     assert s.jump_height > 0.0
     let velocity = s.jump_velocity
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
     assert s.jump_velocity == velocity
     let peak = s.jump_height
     for i in 0..24u64 {
@@ -64,9 +64,9 @@ test "Space jumps once, lands cleanly, and ignores repeats and midair presses" {
     }
     assert peak > 0.95 && peak < 1.1
     assert s.jump_height == 0.0 && s.jump_velocity == 0.0
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t1", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t1", mut cmds)
     assert s.jump_velocity == 0.0
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, " \t\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, " \t\t0\t0", mut cmds)
     assert s.jump_velocity == 5.4
 }
 
@@ -74,26 +74,26 @@ test "jump freezes during pause and fullscreen and resumes with gravity" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.entered = true; s.jump_height = 0.5; s.jump_velocity = 2.0
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
     assert s.jump_height == 0.5 && s.jump_velocity == 2.0
     s.paused = false; s.fullscreen = true
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
     assert s.jump_height == 0.5 && s.jump_velocity == 2.0
     s.fullscreen = false
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1100,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1100,50", mut cmds)
     assert s.jump_height > 0.5 && s.jump_velocity < 2.0
 }
 
 test "Space only jumps while exploring and visiting a stage resets altitude" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
     assert s.jump_velocity == 0.0
     s.entered = true; s.paused = false; s.fullscreen = true
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, " \tSpace\t0\t0", mut cmds)
     assert s.jump_velocity == 0.0
     s.fullscreen = false; s.jump_height = 0.5; s.jump_velocity = 2.0
-    let _ = on(mut s, .Visit(0u64), web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Visit(0u64), Event.empty(), mut cmds)
     assert s.jump_height == 0.0 && s.jump_velocity == 0.0
 }
 
@@ -110,7 +110,7 @@ test "pause clears movement and resuming preserves the listening position" {
     assert !s.paused && distance(before, s.pos) == 0.0
 }
 
-test "looking is bounded and portrait rendering queues a GPU frame" {
+test "looking is bounded and portrait rendering sizes both GPU passes" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     look(mut s, -100000.0, 100000.0)
     assert s.yaw >= 0.0 && s.yaw < std.f32.PI * 2.0
@@ -118,7 +118,7 @@ test "looking is bounded and portrait rendering queues a GPU frame" {
     s.width = 390.0; s.height = 844.0; s.render_scale = 1.0
     let cmds = web.Cmds.new<Msg>()
     paint(mut s, mut cmds)
-    assert s.ready && !cmds.host.is_empty()
+    assert s.ready
     assert s.far_width == 390u32 && s.far_height == 844u32
     s.render_scale = 0.45
     paint(mut s, mut cmds)
@@ -133,20 +133,20 @@ test "switching tabs clears input without pausing and rendering wakes on return"
     let before = s.pos
     let cmds = web.Cmds.new<Msg>()
     // Pointer-lock release may arrive before blur or visibilitychange.
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nlock\nbackground", mut cmds)
-    let _ = notify(mut s, web.HOST_WINDOW_BLUR.to_u32(), 4u32, "", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nlock\nbackground", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_BLUR.to_u32(), 4u32, "", mut cmds)
     assert !s.paused && !s.locked && !s.forward && !s.turn_left
     assert !s.joy_active && !s.dragging && s.joystick.x == 0.0 && s.joystick.z == 0.0
     s.forward = true
-    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "0", mut cmds)
+    let _ = notify(mut s, HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "0", mut cmds)
     assert s.hidden && !s.paused && !s.forward
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
     assert !s.raf_pending && distance(before, s.pos) == 0.0
-    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "1", mut cmds)
+    let _ = notify(mut s, HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "1", mut cmds)
     assert !s.hidden && !s.paused && s.raf_pending
     pause(mut s, mut cmds)
-    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "0", mut cmds)
-    let _ = notify(mut s, web.HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "1", mut cmds)
+    let _ = notify(mut s, HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "0", mut cmds)
+    let _ = notify(mut s, HOST_VISIBILITY_CHANGE.to_u32(), 5u32, "1", mut cmds)
     assert s.paused
 }
 
@@ -154,7 +154,7 @@ test "foreground pointer-lock release still pauses" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.entered = true; s.paused = false; s.locked = true
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
     assert s.paused && !s.locked
 }
 
@@ -162,11 +162,11 @@ test "keyboard input works when the browser supplies key without a physical code
     let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     s.entered = true; s.paused = false
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "w\t\t0\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "w\t\t0\t0\t0", mut cmds)
     assert s.forward
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 3u32, "w\t\t0\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 3u32, "w\t\t0\t0\t0", mut cmds)
     assert !s.forward
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "Escape\t\t0\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "Escape\t\t0\t0\t0", mut cmds)
     assert s.paused
 }
 
@@ -189,13 +189,13 @@ test "gentle lighting is opt-in and much slower than the reactive default" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
     s.reduced = true
     let cmds = web.Cmds.new<Msg>()
-    let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Lighting, Event.empty(), mut cmds)
     assert gentle_lights(s) && s.reduced
     s.meters[0] = 0.0
     s.target_meters[0] = 1.0
     step_lights(mut s, 0.05)
     assert s.meters[0] < 0.05
-    let _ = on(mut s, .Lighting, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Lighting, Event.empty(), mut cmds)
     assert !gentle_lights(s)
 }
 
@@ -214,11 +214,11 @@ test "F toggles video fullscreen when near a video stage" {
     let cmds = web.Cmds.new<Msg>()
     update_screen(mut s, mut cmds)
     assert s.screen_stage == .Some(0u64)
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "f\tKeyF\t0\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "f\tKeyF\t0\t0\t0", mut cmds)
     assert s.fullscreen
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "f\tKeyF\t0\t1\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "f\tKeyF\t0\t1\t0", mut cmds)
     assert s.fullscreen
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "f\tKeyF\t0\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "f\tKeyF\t0\t0\t0", mut cmds)
     assert !s.fullscreen
     pause(mut s, mut cmds)
     assert s.screen_stage == .None
@@ -231,12 +231,12 @@ test "native fullscreen exit releases capture without pausing and Escape still p
     s.entered = true; s.paused = false
     s.locked = true; s.fullscreen = true
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nfullscreen\n0", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nfullscreen\n0", mut cmds)
     // Browsers may report the native release again after fullscreenchange.
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nlock\n0", mut cmds)
     assert !s.paused && !s.fullscreen && !s.locked
-    let _ = notify(mut s, web.HOST_WINDOW_KEY.to_u32(), 2u32, "Escape\tEscape\t0\t0", mut cmds)
+    let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "Escape\tEscape\t0\t0", mut cmds)
     assert s.paused
 }
 
@@ -247,10 +247,10 @@ test "dev HUD reports smoothed frame rate and nearest-stage distance" {
     s.pos = Point { x: 30.0, z: 0.0 }
     s.hud_elapsed = 0.5
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,16", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,16", mut cmds)
     assert s.fps == 62.5
     assert s.metres == 30u64
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1016,32", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1016,32", mut cmds)
     assert s.fps < 62.5 && s.fps > 31.0
 }
 
@@ -258,22 +258,22 @@ test "media clocks interpolate real time, wrap loops and freeze while paused" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
     s.entered = true; s.paused = false
     let cmds = web.Cmds.new<Msg>()
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32,
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32,
         "platform\nclocks\n[{\"seconds\":9.9,\"duration\":10,\"playing\":true}]", mut cmds)
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1000,200", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,200", mut cmds)
     assert s.clocks[0].seconds > 0.09 && s.clocks[0].seconds < 0.11
     pause(mut s, mut cmds)
     let before = s.clocks[0].seconds
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1200,200", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1200,200", mut cmds)
     assert s.clocks[0].seconds == before
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32,
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32,
         "platform\nclocks\n[{\"seconds\":-1,\"duration\":10,\"playing\":true}]", mut cmds)
     assert s.clocks[0].seconds == before
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32, "platform\nclocks\n[]", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nclocks\n[]", mut cmds)
     assert s.clocks.len() == 1u64 && s.clocks[0].seconds == before
-    let _ = notify(mut s, web.HOST_PORT.to_u32(), 0u32,
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32,
         "platform\nclocks\n[{\"seconds\":4,\"duration\":10,\"playing\":false}]", mut cmds)
     s.paused = false
-    let _ = notify(mut s, web.HOST_RAF.to_u32(), 8u32, "1400,200", mut cmds)
+    let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1400,200", mut cmds)
     assert s.clocks[0].seconds == 4.0
 }

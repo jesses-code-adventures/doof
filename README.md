@@ -1,12 +1,12 @@
 # doof
 
-A first-person listening world in **Blood 0.0.25** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: eucalypts, banksias, she-oaks, paperbarks and Moreton Bay figs with aerial roots, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
+A first-person listening world in **Blood 0.0.28** and **[blood-web](https://github.com/anomalyco/blood-web)**. An empty, lantern-lit Australian bush doof: eucalypts, banksias, she-oaks, paperbarks and Moreton Bay figs with aerial roots, scattered shrubs, slowly drifting clouds, handmade timber stages and canvas sails, fairy lights, cool mist, and a place for each song.
 
 About one in five trees is a bare, branching snag, scattered deterministically across the species. These suggest dead or stressed trees, not seasonal leaf drop: most of the living trees here are evergreen. Figs retain their aerial roots even when bare.
 
 ## Run
 
-Requires Blood 0.0.25, Clang, `wasm-ld` (Homebrew: `brew install lld`), and Python 3.
+Requires Blood 0.0.28, Clang, `wasm-ld` (Homebrew: `brew install lld`), and Python 3.
 
 ```sh
 blood pkg fetch
@@ -115,7 +115,7 @@ make media                              # defaults to AWS_PROFILE=sound-systems
 
 `make media` uploads from `file_local` / `video_local` to `media/<sha256>/<original-path>` and updates only the corresponding `file` / `video` URLs after every upload succeeds. Commit the URLs and local paths, not the files. Unchanged files keep their URLs; each changed file gets a new one. Older entries with relative `file` / `video` values are migrated automatically. A fresh clone without local media can build for production without downloading songs. Other HTTPS media URLs are preserved.
 
-To deploy locally, run `make deploy`; otherwise push the changes to `main`. `make test` runs Blood, platform, GPU and Python checks. The workflow pins Blood 0.0.25, verifies its archive checksum, and builds on Linux.
+To deploy locally, run `make deploy`; otherwise push the changes to `main`. `make test` runs Blood, platform, GPU and Python checks. The workflow pins Blood 0.0.28, verifies its archive checksum, and builds on Linux.
 
 Media and WASM/JS/CSS use independently content-hashed URLs with `Cache-Control: public, max-age=31536000, immutable`. HTML revalidates on each visit. Assets upload before HTML; old hashes are never deleted, preserving cached pages and rollback. No CloudFront invalidation is needed. Browser eviction and partial media-range caching still apply: this is not guaranteed offline storage. Old versions consume S3 storage until explicitly cleaned up.
 
@@ -221,9 +221,9 @@ Each stage measures its own **pre-distance-filter** bass, midrange, and treble. 
 - `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
 - `app/people_art.blood`: bounded, instanced people rendering, cached animated skeletons, and shared scene depth.
 - `app/trucks.blood`, `app/food_view.blood`: free purchases, bite/sip state, and the held-item view.
-- `site/main.blood`: Blood static site build with blood-web's `web_build.Site`.
-- `public/platform.js`: narrow browser bridge via official blood-web hooks/ports: pointer lock, streaming media, Web Audio nodes, and spectrum measurement. No world or mix-curve logic in JavaScript.
-- `public/runtime/`: blood-web DOM/GPU adapters, based on `0cad9e775519704e4b986a0b8c9a15ffa6078bd4`; the GPU adapter adds video-frame uploads with preserved texture bindings and a shared depth buffer for scenery/people. MIT license alongside.
+- `site/main.blood`: Blood static site build with blood-web's `web.build.Site`.
+- `public/platform.js`, `public/bridge.js`, `app/bridge.blood`: browser/media bridge over blood-web v4's capability and typed event lanes: pointer lock, resize, animation frames, streaming media, Web Audio nodes, and spectrum measurement. No world or mix-curve logic in JavaScript.
+- `public/runtime/`: blood-web v4 boot/lazy runtimes from `7455e0ebf55a8fe4691380ed100dc1eef2054687`, with SVG element creation preserved. The application's GPU adapter retains video-frame uploads, texture-binding restoration, and shared scene/actor depth. Build provenance and MIT license alongside.
 - `scripts/serve.py`: local preview with bounded HTTP byte ranges so audio streams cannot occupy all connections and starve video.
 
 ```sh

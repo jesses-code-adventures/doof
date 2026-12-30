@@ -16,29 +16,28 @@ pub fn main() -> u8 {
 pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bush.BadConfig } {
     let raw = std.sys.Fs.read_text("target/album.json")?
     let album = bush.parse_album(raw)?
-    let v = web.View.new<web.NoMsg>()
-    v.main_el { v =>
-        v.island_of<web.NoMsg, bush.State, bush.Msg>(
-            web.IslandSpec { name: "bush", src: "/world.wasm", trigger: .Load, state: raw.clone() },
-            bush.new_state, bush.draw,
-        )
-        v.custom("noscript") { v => v.text("This listening world needs JavaScript, WebAssembly, and WebGL2 enabled.") }
+    let title = "${album.title} — a place to listen"
+    let head = web.Head {
+        title,
+        description: "An album scattered through the Australian bush. Walk between lantern-lit stages at your own pace.",
+        theme_color: "#091218",
+        color_scheme: "dark",
+        styles: ["/style.css"],
+        icon: "/favicon.svg",
+        more: [web.Head.Tag.script("/platform.js")],
     }
-    let head = web.Head.new("${album.title} — a place to listen")
-    head.description = "An album scattered through the Australian bush. Walk between lantern-lit stages at your own pace."
-    head.theme_color = "#091218"
-    head.color_scheme = "dark"
-    head.stylesheet("/style.css")
-    head.module_script("/runtime/blood-gpu.js")
-    head.module_script("/platform.js")
-    head.favicon_svg("/favicon.svg")
-    let doc = web.Document.from_view(move head, v)
-    let site = web_build.Site.new("dist")
+    let site = web.build.Site.new("dist")
     site.public_dir = "public"
-    site.runtime_file = "public/runtime/blood-dom.js"
+    site.clean = true
+    site.runtime_file = "public/runtime/blood-boot.min.js"
     site.emit_sitemap = false
     site.emit_robots = false
-    site.add_page("/", move doc)
+    site.add_page("/", head) { v =>
+        v.main { v =>
+            v.mount(bush.app().with(raw.clone()), src: "/world.wasm")
+            v.el("noscript") { v => v.text("This listening world needs JavaScript, WebAssembly, and WebGL2 enabled.") }
+        }
+    }
     site.add_raw_file("world.wasm", "target/world.wasm")?
     for song in album.songs {
         copy_media(mut site, song.file)?
@@ -48,7 +47,7 @@ pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.
     std.sys.Stdio.write_out(report.format_table())?
 }
 
-priv fn copy_media(mut site: web_build.Site, file: str) needs { std.sys.Fs } fails { std.sys.IoError, bush.BadConfig } {
+priv fn copy_media(mut site: web.build.Site, file: str) needs { std.sys.Fs } fails { std.sys.IoError, bush.BadConfig } {
     if file.is_empty() || bush.is_remote(file) { return }
     let path = if std.sys.Fs.exists("public/${file}")? { "public/${file}" }
         else if file.starts_with("audio/") { file.clone() }

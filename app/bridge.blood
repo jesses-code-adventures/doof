@@ -1,0 +1,112 @@
+namespace bush
+
+// App-owned browser facts; v4 no longer supplies the v1 hook/notification API.
+pub const HOST_RESIZE: u8 = 1u8
+pub const HOST_RAF: u8 = 2u8
+pub const HOST_WINDOW_KEY: u8 = 3u8
+pub const HOST_WINDOW_BLUR: u8 = 4u8
+pub const HOST_VISIBILITY_CHANGE: u8 = 5u8
+pub const HOST_MEDIA: u8 = 6u8
+pub const HOST_STORAGE: u8 = 7u8
+pub const HOST_GPU_CONTEXT_LOST: u8 = 8u8
+pub const HOST_PORT: u8 = 9u8
+pub const HOST_POINTER: u8 = 10u8
+
+@derive(std.Json)
+pub struct HostEvent {
+    pub kind: u32
+    pub req: u32 = 0u32
+    pub payload: str = ""
+}
+
+pub struct Event { pub value: str = "" }
+pub fn Event.empty() -> Event { Event {} }
+
+pub fn port(mut cmds: web.Cmds<Msg>, data: str) {
+    // The platform's capability adapter handles non-canvas commands separately.
+    cmds.gpu("#platform", std.bytes.of_str(data))
+}
+
+@derive(std.Json)
+pub struct CaptureCmd { pub kind: str = "capture", pub selector: str, pub id: u32, pub capture: bool }
+@derive(std.Json)
+pub struct VolumeCmd { pub kind: str = "volume", pub value: f32 }
+
+pub fn capture_pointer(mut cmds: web.Cmds<Msg>, selector: str, id: u32, capture: bool) {
+    port(mut cmds, std.json.encode(CaptureCmd { selector: selector.clone(), id, capture }))
+}
+
+pub fn reduce(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    let dirty = match move msg {
+        .Host(raw) => {
+            let ev = std.json.decode<HostEvent>(raw) catch { std.json.Bad { .. } => { cmds.skip_draw(); return } }
+            notify(mut s, ev.kind, ev.req, ev.payload, mut cmds)
+        },
+        .Value(value) => on(mut s, .Volume, Event { value }, mut cmds),
+        other => on(mut s, move other, Event {}, mut cmds),
+    }
+    if !dirty { cmds.skip_draw() }
+}
+
+pub fn part(s: str, separator: str, index: u64) -> str {
+    let parts = s.split(separator)
+    if index < parts.len() { parts[index].clone() } else { "" }
+}
+
+pub fn number_part(s: str, index: u64) -> f64 {
+    std.num.parse_f64(part(s, ",", index)) ?? 0.0
+}
+
+pub struct KeyEvent {
+    pub key: str
+    pub code: str
+    pub repeat: bool
+    pub composing: bool
+}
+
+pub fn KeyEvent.parse(s: str) -> KeyEvent {
+    KeyEvent {
+        key: part(s, "\t", 0u64), code: part(s, "\t", 1u64),
+        repeat: part(s, "\t", 3u64) == "1", composing: part(s, "\t", 4u64) == "1",
+    }
+}
+
+@derive(Copy)
+pub struct PointerEvent {
+    pub x: f64, pub y: f64, pub client_x: f64, pub client_y: f64
+    pub width: f64, pub height: f64, pub pointer_id: u32
+    pub touch: bool
+}
+
+pub fn PointerEvent.parse(s: str) -> PointerEvent {
+    PointerEvent {
+        x: number_part(s, 0u64), y: number_part(s, 1u64),
+        client_x: number_part(s, 2u64), client_y: number_part(s, 3u64),
+        width: number_part(s, 4u64), height: number_part(s, 5u64),
+        pointer_id: (std.num.parse_u64(part(s, ",", 6u64)) ?? 0u64).to_u32(),
+        touch: part(s, ",", 7u64) == "touch",
+    }
+}
+
+@derive(Copy)
+pub struct ResizeEvent { pub width: f64, pub height: f64 }
+pub fn ResizeEvent.parse(s: str) -> ResizeEvent {
+    ResizeEvent { width: number_part(s, 0u64), height: number_part(s, 1u64) }
+}
+
+@derive(Copy)
+pub struct FrameEvent { pub dt_ms: f64 }
+pub fn FrameEvent.parse(s: str) -> FrameEvent {
+    FrameEvent { dt_ms: number_part(s, 1u64) }
+}
+
+pub struct PortEvent { pub event: str, pub data: str }
+pub fn PortEvent.parse(s: str) -> PortEvent {
+    let first = s.find("\n") ?? s.len()
+    let rest = if first < s.len() { s[(first + 1u64)..s.len()].clone() } else { "" }
+    let second = rest.find("\n") ?? rest.len()
+    PortEvent {
+        event: rest[0u64..second].clone(),
+        data: if second < rest.len() { rest[(second + 1u64)..rest.len()].clone() } else { "" },
+    }
+}
