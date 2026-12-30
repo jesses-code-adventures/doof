@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderProbe } from "./render-probe.mjs";
+import { renderProbe, renderPerformance } from "./render-probe.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const profile = await mkdtemp(join(tmpdir(), "bush-browser-"));
 const child = Bun.spawn([
@@ -12,7 +12,7 @@ const child = Bun.spawn([
   "--enable-unsafe-swiftshader", "about:blank",
 ], { stdout: "ignore", stderr: "pipe" });
 let socket;
-try {
+run: try {
   const endpoint = await new Promise(async (resolve, reject) => {
     let text = "";
     const timeout = setTimeout(() => reject(new Error("Chrome did not start")), 20000);
@@ -63,12 +63,14 @@ try {
   await send("Runtime.enable");
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
-    window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[];
+    window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[];
     // A stale preference from the removed setting must not freeze the crowd.
     try { localStorage.setItem("bush-crowd-motion", "0"); } catch {}
     const locations=new WeakMap(), getLocation=WebGL2RenderingContext.prototype.getUniformLocation, upload=WebGL2RenderingContext.prototype.uniform4fv;
     WebGL2RenderingContext.prototype.getUniformLocation=function(p,n){const l=getLocation.call(this,p,n);if(l)locations.set(l,n);return l};
     WebGL2RenderingContext.prototype.uniform4fv=function(l,v,...rest){if(locations.get(l)==="u_music[0]"){__lightSamples.push(Array.from(v));if(__lightSamples.length>100)__lightSamples.shift()}return upload.call(this,l,v,...rest)};
+    const raf=window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame=callback=>raf(time=>{__renderTimes.push(time);if(__renderTimes.length>300)__renderTimes.shift();callback(time)});
     window.Audio = new Proxy(window.Audio, { construct(T,args) { const m = new T(...args); window.__media.push(m); return m; } });
     window.AudioContext = new Proxy(window.AudioContext, { construct(T,args) { const c = new T(...args); window.__contexts.push(c); return c; } });
     document.addEventListener("bw-port", e => { const m=JSON.parse(e.detail); if(m.kind==="configure") { for(const v of document.querySelectorAll("video")) if(!__media.includes(v)) __media.push(v); } if(m.kind==="frame") { window.__frames.push(m); if(window.__frames.length>100) window.__frames.shift(); } }, true);
@@ -77,7 +79,15 @@ try {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Page.navigate", { url: baseURL });
   await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+  let image;
+  if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
+  const performanceChecks = await evaluate(`(${renderPerformance.toString()})()`);
+  console.log("render timing", performanceChecks);
+  assert.equal(performanceChecks.glError, 0);
+  assert.ok(Object.values(performanceChecks.milliseconds).every(ms => Number.isFinite(ms) && ms > 0));
+  await Bun.write("target/render-performance.json", JSON.stringify(performanceChecks, null, 2));
+  if (process.env.DOOF_PROFILE_ONLY) break run;
   const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
   console.log("geometry/cloud probes", renderChecks);
   assert.ok(renderChecks.speakers.every(Boolean));
@@ -95,15 +105,19 @@ try {
   assert.ok(renderChecks.dancingFeet && renderChecks.walkingFeet, "dancing and walking feet must lift and step");
   assert.ok(renderChecks.outfits.every(Boolean), "all eight outfit archetypes must render valid, distinct clothing palettes");
   assert.ok(renderChecks.roamer, "roaming people must render in world coordinates with a walking gait");
+  assert.ok(renderChecks.overlappingPeople, "bounds must not hide a closer limb from a neighbouring person");
   assert.ok(renderChecks.gather, "pathside conversation groups must render in world coordinates");
+  assert.ok(renderChecks.truck && renderChecks.truckDetail, "food trucks must render their body, awning, sign, and wheels");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
   assert.equal(renderChecks.glError, 0);
-  let image = await send("Page.captureScreenshot", { format: "png" });
+  image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/desktop.png", Buffer.from(image.data, "base64"));
+  await evaluate("__renderTimes=[]");
   await click("#enter");
   await wait("document.querySelector('.quiet-button') && window.__media.every(m => !m.paused && m.readyState >= 2 && m.currentTime > 0.3)");
   console.log("playing", await evaluate("({audio:__contexts.map(c=>c.state),media:__media.map(m=>({time:m.currentTime,paused:m.paused,error:m.error?.message})),frame:__frames.at(-1)})"));
+  const startupRender = await evaluate("({canvas:[world.width,world.height],frameMs:__renderTimes.slice(1).map((t,i)=>t-__renderTimes[i])})");
   assert.equal(await evaluate("__contexts[0].state"), "running");
   await wait("__lightSamples.at(-1)?.some((v,i)=>i%4>0 && v>0.01)");
   console.log("lighting by default", await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return {strength:gl.getUniform(p,gl.getUniformLocation(p,'u_reactive')),motion:gl.getUniform(p,gl.getUniformLocation(p,'u_motion')),bands:__lightSamples.at(-1)}})()"));
@@ -164,6 +178,10 @@ try {
   const departing = (await evaluate(roamerState)).find(r=>Math.floor(r[3])===3);
   const tag = departing[3] - Math.floor(departing[3]);
   await wait(`${roamerState}.some(r=>Math.abs((r[3]-Math.floor(r[3]))-${tag})<.0001 && Math.hypot(r[0]-${departing[0]},r[1]-${departing[1]})>.4)`);
+  const settledRender = await evaluate("({canvas:[world.width,world.height],frameMs:__renderTimes.slice(-31).slice(1).map((t,i)=>t-__renderTimes.slice(-31)[i])})");
+  const cadence = sample => ({ canvas: sample.canvas, fps: 1000 * sample.frameMs.length / sample.frameMs.reduce((a, b) => a + b, 0) });
+  console.log("adaptive rendering", { startup: cadence(startupRender), settled: cadence(settledRender) });
+  await Bun.write("target/adaptive-render-performance.json", JSON.stringify({ startup: startupRender, settled: settledRender }, null, 2));
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/walking-between-stages.png", Buffer.from(image.data, "base64"));
   console.log("Roaming passed: an audience member leaves their place and changes world position while walking.");
@@ -249,6 +267,9 @@ try {
   await wait("document.fullscreenElement === document.querySelector('.video-screen[data-active]')");
   await escape();
   await wait("!document.fullscreenElement && !document.querySelector('#pause-menu').open && !__frames.at(-1).paused");
+  await evaluate("new Promise(r=>setTimeout(r,500))");
+  assert.ok(await evaluate("!document.querySelector('#pause-menu').open && !__frames.at(-1).paused"),
+    "Escape fullscreen exit must settle before the tab-switch check");
   console.log("video screen fullscreen", await evaluate("({video:document.querySelector('.video-screen[data-active]').currentTime,full:!!document.fullscreenElement,paused:__frames.at(-1).paused})"));
   await send("Emulation.setFocusEmulationEnabled", { enabled: false });
   const backgroundTimes = await evaluate("__media.map(m=>m.currentTime)");
@@ -278,7 +299,7 @@ try {
   await wait("!document.querySelector('#pause-menu').open");
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  await wait("window.innerWidth === 390 && document.querySelector('#joystick') && world.width === 390");
+  await wait("window.innerWidth === 390 && document.querySelector('#joystick') && world.width > 0 && world.width <= 390");
   console.log("mobile", await evaluate("({viewport:[innerWidth,innerHeight],joystick:getComputedStyle(document.querySelector('#joystick')).display,canvas:[world.width,world.height],overflow:document.documentElement.scrollWidth>innerWidth})"));
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/mobile.png", Buffer.from(image.data, "base64"));
@@ -301,6 +322,104 @@ try {
   await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   console.log("touch", await evaluate("__frames.at(-1)"));
   assert.ok(await evaluate("__frames.at(-1).z > 18 && __frames.at(-1).yaw > 0.05"));
+  }
+  // Walk to the real vans and exercise purchases, SVG bite masks, and beer levels.
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url: baseURL });
+  await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
+  await click("#enter");
+  await wait("__frames.at(-1)?.paused === false");
+  const key = async (code, down) => send("Input.dispatchKeyEvent", {
+    type: down ? "keyDown" : "keyUp", key: code.slice(3).toLowerCase(), code,
+    windowsVirtualKeyCode: code.charCodeAt(3),
+  });
+  const walkTo = async (x, z, reach = 0.7) => {
+    const deadline = Date.now() + 30000;
+    try {
+      while (true) {
+        const p = await evaluate("__frames.at(-1)");
+        const dx = x - p.x, dz = z - p.z;
+        if (Math.hypot(dx, dz) < reach) break;
+        assert.ok(Date.now() < deadline, `could not walk to ${x},${z}: ${JSON.stringify(p)}`);
+        const forward = dx * Math.sin(p.yaw) - dz * Math.cos(p.yaw);
+        const right = dx * Math.cos(p.yaw) + dz * Math.sin(p.yaw);
+        const tolerance = Math.min(0.25, reach / 3);
+        await key("KeyW", forward > tolerance); await key("KeyS", forward < -tolerance);
+        await key("KeyD", right > tolerance); await key("KeyA", right < -tolerance);
+        await evaluate("new Promise(r=>setTimeout(r,60))");
+      }
+    } finally {
+      for (const code of ["KeyW", "KeyS", "KeyD", "KeyA"]) await key(code, false);
+    }
+  };
+  for (let truck = 0; truck < 4; truck++) {
+    if (truck) {
+      await click(".quiet-button");
+      await wait("document.querySelector('#pause-menu').open");
+      await click(".stage-directory summary");
+      await click(`.stage-directory button:nth-of-type(${truck + 1})`);
+      await wait("!document.querySelector('#pause-menu').open");
+      await evaluate("new Promise(r=>setTimeout(r,200))");
+    }
+    const [tx, tz, yaw] = await evaluate(`(() => {
+      const gl=world.getContext("webgl2"),p=gl.getParameter(gl.CURRENT_PROGRAM);
+      return Array.from(gl.getUniform(p,gl.getUniformLocation(p,"u_trucks[${truck}]"))).slice(0,3);
+    })()`);
+    const start = await evaluate("__frames.at(-1)");
+    const side = (tx - start.x) * Math.cos(yaw) + (tz - start.z) * Math.sin(yaw);
+    const scale = await evaluate(`(() => {const gl=world.getContext("webgl2"),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,"u_stages[0]"))[3]})()`);
+    const approach = (truck ? 7.9 : 13.9) * scale;
+    const front = { x: start.x + Math.sin(yaw) * approach, z: start.z - Math.cos(yaw) * approach };
+    await walkTo(front.x, front.z, 0.18);
+    await walkTo(front.x + Math.cos(yaw) * side, front.z + Math.sin(yaw) * side);
+    await walkTo(tx, tz, 2.8);
+    await wait("document.querySelector('.food-hud kbd')?.textContent === 'E'");
+    for (const kind of truck === 0 ? [0, 1] : [truck + 1]) {
+      await key("KeyE", true); await key("KeyE", false);
+      await wait(`document.querySelector("#held-food")?.dataset.kind === "${kind}"`);
+      const servings = kind === 4 ? 5 : 4;
+      const initial = await evaluate(`(() => {
+        const el=document.querySelector("#held-food"),r=el.getBoundingClientRect();
+        return {ns:el.querySelector("path").namespaceURI,bites:+el.dataset.bites,width:r.width,right:r.right};
+      })()`);
+      assert.equal(initial.ns, "http://www.w3.org/2000/svg");
+      assert.equal(initial.bites, servings);
+      assert.ok(initial.width > 100 && initial.right <= 1440);
+      if (kind === 0) {
+        const yawBefore = await evaluate("__frames.at(-1).yaw");
+        await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+        await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 500, y: 400, id: 1 }] });
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 600, y: 400, id: 1 }] });
+        await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await wait(`__frames.at(-1).yaw !== ${yawBefore}`);
+        assert.equal(await evaluate("document.querySelector('#held-food').dataset.bites"), "4", "dragging with food must look, not eat");
+        await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      }
+      for (let eaten = 1; eaten <= servings; eaten++) {
+        if (kind === 0 && eaten === 2) {
+          await evaluate("document.querySelector('.food-hint').focus()");
+          await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+          await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+          assert.equal(await evaluate("__frames.at(-1).y"), 1.72, "Space on eat must not jump");
+        } else {
+          await click(".food-hint");
+        }
+        if (eaten === servings) {
+          await wait("!document.querySelector('#held-food')");
+        } else {
+          await wait(`document.querySelector("#held-food")?.dataset.bites === "${servings - eaten}"`);
+          if (kind === 4) assert.equal(await evaluate("+document.querySelector('#held-food rect').getAttribute('y')"), 40 + eaten * 28);
+          else assert.equal(await evaluate("document.querySelectorAll('#held-bites circle').length"), eaten);
+          if (eaten === 1) {
+            image = await send("Page.captureScreenshot", { format: "png" });
+            await Bun.write(`target/held-food-${kind}.png`, Buffer.from(image.data, "base64"));
+          }
+        }
+      }
+    }
+  }
+  console.log("Held food passed: all five purchases render in-hand, lose bites/sips, and disappear when finished.");
   const errors = logs.filter(m => m.method === "Runtime.exceptionThrown" || m.params.type === "error");
   console.log("console errors", JSON.stringify(errors));
   assert.equal(errors.length, 0);

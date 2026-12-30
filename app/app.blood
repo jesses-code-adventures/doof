@@ -9,6 +9,10 @@ pub struct State {
     pub crowds: Vec<CrowdLayout> = []
     pub roamers: Vec<Roamer> = []
     pub gathers: Vec<Gatherer> = []
+    pub trucks: Vec<Truck> = []
+    pub food: Option<Food> = .None
+    pub near_truck: Option<u64> = .None
+    pub food_buys: u64 = 0u64
     pub pos: Point = Point { x: 0.0, z: 18.0 }
     pub jump_height: f32 = 0.0
     pub jump_velocity: f32 = 0.0
@@ -48,6 +52,8 @@ pub struct State {
     pub nearby: u64 = 0u64
     pub metres: u64 = 18u64
     pub low_quality: bool = false
+    pub render_scale: f32 = 1.0
+    pub render_elapsed: f32 = 0.0
     pub dev: bool = false
     pub fps: f32 = 0.0
     pub screen_stage: Option<u64> = .None
@@ -61,7 +67,7 @@ pub struct State {
 }
 
 @derive(Copy, Eq)
-pub enum Msg { Enter, Pause, Volume, ControlKey, Mute, Quality, Lighting, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp }
+pub enum Msg { Enter, Pause, Volume, ControlKey, Mute, Quality, Lighting, Bite, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp }
 
 pub fn new_state(raw: str) -> State {
     let a = parse_album(raw) catch { BadConfig { message } =>
@@ -72,9 +78,10 @@ pub fn new_state(raw: str) -> State {
     let crowds = crowd_layout(stages, paths)
     let roamers = make_roamers(stages, paths, mut crowds)
     let gathers = gather_clumps(paths)
+    let trucks = truck_layout(stages, paths, crowds)
     let meters = Vec.filled<f32>(a.songs.len() * 3u64, 0.0)
     let clocks = Vec.filled<MediaClock>(a.songs.len(), MediaClock {})
-    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, roamers: move roamers, gathers: move gathers, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
+    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, roamers: move roamers, gathers: move gathers, trucks: move trucks, meters: meters.clone(), target_meters: move meters, clocks: move clocks }
 }
 
 @derive(std.Json)
@@ -166,6 +173,7 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -
         .Enter => enter(mut s, mut cmds),
         .Pause => pause(mut s, mut cmds),
         .Mute => { s.muted = !s.muted; sound(s, mut cmds) },
+        .Bite => { if s.entered && !s.paused { bite(mut s) } },
         .ControlKey => {
             let k = web.KeyEvent.parse(ev.value)
             if k.code != "Escape" && k.key != "Escape" { cmds.stop_propagation() }
@@ -177,7 +185,10 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -
             cmds.storage_set("bush-volume", "${s.volume}")
             sound(s, mut cmds)
         },
-        .Quality => { s.low_quality = !s.low_quality; paint(mut s, mut cmds) },
+        .Quality => {
+            s.low_quality = !s.low_quality; s.render_scale = 1.0; s.render_elapsed = 0.0; s.fps = 0.0
+            paint(mut s, mut cmds)
+        },
         .Lighting => { s.soft_lights = .Some(!gentle_lights(s)); paint(mut s, mut cmds) },
         .Visit(i) => {
             if i < s.album.songs.len() {
@@ -189,7 +200,9 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>) -
             }
         },
         .Down => {
-            if !s.paused && !s.locked {
+            if !s.paused && s.locked && s.food is .Some(_) {
+                bite(mut s)
+            } else if !s.paused && !s.locked {
                 let p = web.PointerEvent.parse(ev.value)
                 s.dragging = true; s.drag_id = p.pointer_id
                 s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
@@ -312,10 +325,15 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         s.raf_pending = false
         if s.hidden || s.gpu_lost { return false }
         let f = web.FrameEvent.parse(payload)
-        if s.dev && f.dt_ms > 0.0 {
-            let instant = 1000.0 / f.dt_ms.to_f32()
-            if s.fps <= 0.0 { s.fps = instant } else { s.fps += (instant - s.fps) * 0.1 }
+        if f.dt_ms > 0.0 && f.dt_ms <= 1000.0 {
+            let ms = f.dt_ms.to_f32()
+            if s.fps <= 0.0 { s.fps = 1000.0 / ms }
+            else {
+                let average_ms = (1000.0 / s.fps) * 0.9 + ms * 0.1
+                s.fps = 1000.0 / average_ms
+            }
         }
+        step_render_scale(mut s, f.dt_ms.to_f32())
         let dt = std.f32.min(0.05, std.f32.max(0.0, f.dt_ms.to_f32() / 1000.0))
         if !s.paused {
             for clock in mut s.clocks {
@@ -346,6 +364,14 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         if key == "Escape" && down && !k.repeat && s.entered {
             if s.fullscreen { set_fullscreen(mut s, false, mut cmds) }
             else if !s.paused { pause(mut s, mut cmds) }
+            return true
+        }
+        // E buys from a nearby food truck; otherwise it keeps turning right.
+        if (key == "KeyE" || key == "e" || key == "E") && down && !k.repeat && s.entered && !s.paused && s.food is .None && s.near_truck is .Some(i) {
+            let buy = s.food_buys
+            s.food_buys += 1u64
+            let item_kind = food_kind(s.trucks[i].kind, buy)
+            s.food = .Some(Food { kind: item_kind, bites: bites_for(item_kind) })
             return true
         }
         if s.paused { return false }

@@ -1,0 +1,85 @@
+namespace bush
+
+pub fn food_path(d: str, color: str, mut v: web.View<Msg>) {
+    v.svg_el("path") { v => v.attr("d", d); v.attr("fill", color) }
+}
+
+pub fn held_food(food: Food, mut v: web.View<Msg>) {
+    let eaten = bites_for(food.kind) - std.num.min(food.bites, bites_for(food.kind))
+    v.svg("0 0 320 300") { v =>
+        v.id("held-food"); v.class("held-food"); v.aria_hidden()
+        v.attr("data-kind", "${food.kind}"); v.attr("data-bites", "${food.bites}")
+        v.svg_el("defs") { v =>
+            v.svg_el("mask") { v =>
+                v.id("held-bites"); v.attr("maskUnits", "userSpaceOnUse")
+                v.attr("stroke", "none")
+                v.attr("x", "0"); v.attr("y", "0"); v.attr("width", "320"); v.attr("height", "300")
+                food_path("M0 0H320V300H0Z", "white", mut v)
+                for i in 0..eaten.to_u64() {
+                    v.svg_el("circle") { v =>
+                        v.attr("cx", match i { 0u64 => "235", 1u64 => "150", _ => "70" })
+                        v.attr("cy", match i { 0u64 => "65", 1u64 => "30", _ => "75" })
+                        v.attr("r", "44"); v.attr("fill", "black")
+                    }
+                }
+            }
+            v.svg_el("clipPath") { v =>
+                v.id("held-cup"); food_path("M95 30H230L214 188H111Z", "white", mut v)
+            }
+        }
+        // Hand behind the item, with the forearm entering from the bottom of the view.
+        food_path("M205 300 164 205Q146 176 160 150L185 128Q201 117 218 139L240 176 292 300Z", "#b47b58", mut v)
+        food_path("M231 300 185 202Q171 179 183 157L200 140Q212 137 221 154L238 193 292 300Z", "#dca780", mut v)
+        if food.kind == 4u64 {
+            food_path("M95 30H230L214 188Q162 201 111 188Z", "#bbd2cd", mut v)
+            v.svg_el("g") { v =>
+                v.attr("clip-path", "url(#held-cup)")
+                let level = 40u64 + eaten.to_u64() * 28u64
+                v.svg_el("rect") { v =>
+                    v.attr("x", "96"); v.attr("y", "$level"); v.attr("width", "134")
+                    v.attr("height", "${190u64 - level}"); v.attr("fill", "#dc9a22")
+                }
+                v.svg_el("ellipse") { v =>
+                    v.attr("cx", "162"); v.attr("cy", "$level"); v.attr("rx", "66"); v.attr("ry", "10")
+                    v.attr("fill", "#fff0d3")
+                }
+            }
+            food_path("M97 32 112 185M228 32 213 185M119 45 128 171", "none", mut v)
+            v.attr("stroke-linejoin", "round")
+        } else {
+            if food.kind == 2u64 {
+                food_path("M52 89Q150 48 252 89L227 166Q153 196 77 166Z", "#d1b493", mut v)
+                food_path("M52 89Q150 131 252 89Q151 43 52 89Z", "#6a4529", mut v)
+            } else if food.kind == 0u64 {
+                food_path("M50 126 69 169Q148 192 234 168L252 126Z", "#9da6aa", mut v)
+                food_path("M67 140 80 165M93 148 101 172M210 147 202 172M234 139 223 165", "none", mut v)
+            }
+            v.svg_el("g") { v =>
+                v.attr("mask", "url(#held-bites)")
+                if food.kind == 0u64 {
+                    food_path("M50 113Q47 48 145 34Q241 34 252 113L241 145Q146 177 59 144Z", "#ba7528", mut v)
+                    food_path("M53 108Q55 53 145 40Q232 41 249 108Q151 148 53 108Z", "#e6b65b", mut v)
+                    food_path("M93 70 115 83M145 61 151 85M195 68 177 86", "none", mut v)
+                } else if food.kind == 1u64 {
+                    food_path("M64 94Q69 53 108 54L235 76Q264 90 248 130Q235 154 205 149L85 127Q62 121 64 94Z", "#b9762c", mut v)
+                    food_path("M71 87Q79 58 109 61L229 82Q252 91 244 116L91 117Q68 113 71 87Z", "#e9bc64", mut v)
+                    food_path("M113 70 103 96M153 76 144 102M193 83 183 108", "none", mut v)
+                } else if food.kind == 2u64 {
+                    food_path("M57 88Q84 55 129 65Q169 78 153 110Q95 122 57 88Z", "#f0e6cb", mut v)
+                    food_path("M139 67Q209 54 247 88Q223 120 157 110Z", "#bf6926", mut v)
+                    food_path("M162 76 183 72 187 91 164 95ZM198 90 217 81 228 98 207 107Z", "#dfab48", mut v)
+                    food_path("M170 91Q171 72 190 77Q185 94 170 91ZM207 75Q212 58 226 68Q224 83 207 75Z", "#427844", mut v)
+                } else {
+                    food_path("M54 125Q152 104 253 125L242 162Q146 187 64 158Z", "#ca8e49", mut v)
+                    food_path("M54 116 88 104 131 117 175 104 213 118 254 109 248 135 210 126 174 141 128 128 85 140 55 131Z", "#9d4137", mut v)
+                    food_path("M65 112Q87 86 122 101Q135 80 169 99Q196 88 225 115L220 132Q174 142 137 125Q90 142 65 112Z", "#f4e4b6", mut v)
+                    food_path("M126 112Q129 91 152 94Q175 100 168 117Q151 131 126 112Z", "#edb739", mut v)
+                    food_path("M50 97Q52 49 145 45Q237 42 254 97L248 111Q149 87 57 114Z", "#e1b66d", mut v)
+                }
+            }
+        }
+        // Fingers wrap in front, rather than leaving the food floating beside the player.
+        food_path("M201 145Q218 135 228 151L236 177Q242 195 226 200Q211 201 207 186L199 167 167 175Q151 175 151 163Q154 153 171 154Z", "#e2ae85", mut v)
+        food_path("M215 159 224 182M168 162 190 160", "none", mut v)
+    }
+}

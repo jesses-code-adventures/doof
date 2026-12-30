@@ -95,6 +95,25 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.span { v => v.class("location-name"); v.text(s.album.songs[s.nearby].title.clone()) }
             }
         }
+        if s.entered && !s.paused {
+            if s.food is .Some(food) {
+                held_food(food, mut v)
+                v.div { v =>
+                    v.class("food-hud")
+                    v.span { v => v.text(food_name(food.kind)) }
+                    v.button { v =>
+                        v.type_attr("button"); v.class("food-hint"); v.on_click(.Bite); v.on_keydown(.ControlKey)
+                        v.text(food_hint(food))
+                    }
+                }
+            } else if s.near_truck is .Some(i) {
+                v.div { v =>
+                    v.class("food-hud")
+                    v.kbd { v => v.text("E") }
+                    v.span { v => v.text("buy: ${truck_menu(s.trucks[i].kind)}") }
+                }
+            }
+        }
         if s.dev && s.entered {
             v.div { v =>
                 v.class("dev-hud"); v.aria_hidden()

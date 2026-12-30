@@ -25,6 +25,10 @@ h1 { font-size: 17px; font-weight: 500; letter-spacing: -.025em; line-height: 1.
 .intro .primary { margin-top: 24px; }
 .hud-bottom { position: fixed; bottom: max(20px, env(safe-area-inset-bottom)); left: 24px; pointer-events: none; }
 .location-name { font-size: 11px; color: #d9dadbcc; text-shadow: 0 1px 8px #000a; }
+.food-hud { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(76px, calc(env(safe-area-inset-bottom) + 60px)); display: flex; gap: 8px; align-items: center; background: #0000005a; border: 1px solid #ffffff18; padding: 8px 14px; border-radius: 8px; font-size: 13px; color: #eae7df; pointer-events: none; z-index: 3; backdrop-filter: blur(4px); }
+.food-hud kbd { font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: #ffffff1a; border: 1px solid #ffffff30; border-radius: 4px; padding: 2px 8px; }
+.food-hint { opacity: .78; border: 0; background: none; padding: 3px 0; color: inherit; pointer-events: auto; }
+.held-food { position: fixed; right: max(12px, 3vw); bottom: -12px; width: clamp(170px, 26vw, 300px); height: auto; pointer-events: none; z-index: 2; transform: rotate(-8deg); stroke: #74492e; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .dev-hud { position: fixed; right: 24px; bottom: max(20px, env(safe-area-inset-bottom)); display: flex; gap: 6px; align-items: center; font: 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #7d858d; background: #0000002e; padding: 4px 9px; border-radius: 4px; pointer-events: none; z-index: 3; }
 .dev-sep { opacity: .45; }
 .video-screen { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; background: #000; z-index: 1; }
@@ -71,5 +75,5 @@ noscript { position: fixed; inset: 40% 20%; text-align: center; font-size: 13px;
   .primary { min-height: 42px; }
   .joystick { display: grid; place-items: center; position: fixed; bottom: max(72px, env(safe-area-inset-bottom)); left: 24px; width: 96px; height: 96px; border-radius: 50%; border: 1px solid #ffffff26; background: #17181b45; touch-action: none; user-select: none; }
   .joystick span { width: 28px; height: 28px; border-radius: 50%; background: #ffffff0c; border: 1px solid #ffffff1c; pointer-events: none; }
-  summary, .setting-row, .stage-directory button { min-height: 44px; }
+  summary, .setting-row, .stage-directory button, .food-hint { min-height: 44px; }
 }

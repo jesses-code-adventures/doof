@@ -22,12 +22,12 @@ On macOS, if `wasm-ld` is not on your PATH:
 export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 ```
 
-- **Desktop:** WASD / arrows to walk; mouse to look; Q/E to turn; **Space to jump**; Escape or Pause for settings. Click the world to recapture the mouse. Drag to look when pointer lock is unavailable.
+- **Desktop:** WASD / arrows to walk; mouse to look; Q/E to turn; **Space to jump**; Escape or Pause for settings. Click the world to recapture the mouse. Drag to look when pointer lock is unavailable. Walk up to a food truck and press **E** to buy; click to eat or drink.
 - **Stage video:** within 30 m of a video stage, press **F** for fullscreen; **F** or **Escape** returns to the world.
 - **Touch:** left thumb pad to walk, drag the world with the other thumb to look.
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Switching tabs or windows keeps audio playing; movement controls clear and hidden-tab rendering sleeps.
-- The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting.
+- The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting. World resolution also adjusts automatically under load; the HUD stays sharp and crowd motion stays on.
 - Reduced-motion preferences freeze tree sway and drifting motes and slow cloud drift; lighting stays **Reactive by default** regardless of the motion setting.
 - The pause menu's **Lighting** setting switches between **Reactive** (default) and **Gentle**. Gentle slows the response and keeps beams stationary for anyone who prefers it.
 
@@ -191,6 +191,11 @@ Crowds are **always animated**, with no motion setting or opt-in. Motion continu
 
 The configured BPMs are **134, 100.0252, 135, 138, 78, 164** in album order. Colours and lighting looks are initial art direction. **All six offsets are provisionally 0, not calibrated against the final exports.** Sources and caveats are in [`docs/ableton-timelines.md`](docs/ableton-timelines.md).
 
+## Food trucks
+
+Four vans are parked beside the first few stages: **pies & sausage rolls**, **Nepalese curry**, **egg-and-bacon rolls**, and **cold beer**. Buying is free—no money. Walk up to a van, press **E** to buy, then **click** with the mouse captured, or use the HUD's eat/drink button. Your hand visibly holds the item: each bite removes food, and each sip lowers the beer and foam. Food has four bites; beer has five sips. Finished items disappear. The hand/item is a lightweight SVG overlay, not extra ray-marched geometry; dragging to look still works while holding it. The pie van alternates between a pie and a sausage roll. Trucks are stylized lit vans with a glowing sign; the beer van is stocked with drinks only.
+
+
 ## How the mix works
 
 Tracks loop independently and continuously while exploring. Walking away never restarts a song.
@@ -214,6 +219,7 @@ Each stage measures its own **pre-distance-filter** bass, midrange, and treble. 
 - `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.
 - `app/app.blood`, `view.blood`, `exports.blood`: Blood state, movement, settings, blood-web views and WASM exports.
 - `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
+- `app/trucks.blood`, `app/food_view.blood`: free purchases, bite/sip state, and the held-item view.
 - `site/main.blood`: Blood static site build with blood-web's `web_build.Site`.
 - `public/platform.js`: narrow browser bridge via official blood-web hooks/ports: pointer lock, streaming media, Web Audio nodes, and spectrum measurement. No world or mix-curve logic in JavaScript.
 - `public/runtime/`: blood-web DOM/GPU adapters, based on `0cad9e775519704e4b986a0b8c9a15ffa6078bd4`; the GPU adapter adds video-frame uploads with preserved texture bindings. MIT license alongside.
@@ -228,11 +234,11 @@ bun tests/gpu.test.mjs
 python3 -m unittest discover -s tests -p '*_test.py'
 ```
 
-With the local preview running, `bun tests/browser-check.mjs` checks the shader geometry, style selection after moving between stages, video/fullscreen, audio, and touch controls in headless Chrome on macOS. Set `DOOF_URL=https://doof.soundsystems.dev` to test production instead. It requires Bun and Google Chrome; screenshots are written to `target/`.
+With the local preview running, `bun tests/browser-check.mjs` checks the shader geometry, style selection after moving between stages, video/fullscreen, audio, touch controls, and walking to all four vans to buy/consume every item in headless Chrome on macOS. Set `DOOF_URL=https://doof.soundsystems.dev` to test production instead. It requires Bun and Google Chrome; screenshots are written to `target/`. `DOOF_FOOD_ONLY=1` runs just the purchase/consume flow. `DOOF_PROFILE_ONLY=1` records fixed-view GPU timings in `target/render-performance.json`, using GPU timer queries when available.
 
 ## Current limits
 
-This is a procedural, stylized first version, not a photorealistic forest. The ray-marched view caps internal resolution for device performance. Test on actual phones before publishing.
+This is a procedural, stylized first version, not a photorealistic forest. The ray-marched view caps internal resolution for device performance, then reduces it below 40 fps and slowly restores it above 55 fps. Busy views can look softer; text, controls and held food stay at display resolution. Detailed people remain the main GPU cost. Test on actual phones before publishing.
 
 Low shrubs are decorative, stay clear of stages and trails, and render within 65 metres to limit mobile GPU cost. Vegetation placement is cached in a texture rather than recalculated at every ray step.
 

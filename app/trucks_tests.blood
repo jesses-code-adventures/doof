@@ -1,0 +1,61 @@
+namespace bush
+
+test "four food trucks spread near distinct stages on clear, reachable ground" {
+    let stages = layout(6u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let trucks = truck_layout(stages, paths, crowds)
+    assert trucks.len() == 4u64
+    let seen = Vec.filled<bool>(4u64, false)
+    for truck in trucks {
+        let p = truck.pos
+        assert walkable(p, stages, paths)
+        for path in paths { assert trail_distance(p, path) >= 3.2 }
+        for stage in stages { assert distance(p, stage.center) > 6.0 }
+        assert nearest_truck(p, trucks) is .Some(_)
+        seen[truck.kind] = true
+    }
+    for k in 0..4u64 { assert seen[k] }
+}
+
+test "buying is free, maps each van to its menu, and bites empty an item" {
+    assert bites_for(4u64) == 5u8 && bites_for(0u64) == 4u8
+    assert is_drink(4u64) && !is_drink(0u64)
+    assert food_kind(0u64, 0u64) == 0u64 && food_kind(0u64, 1u64) == 1u64
+    assert food_kind(1u64, 0u64) == 2u64 && food_kind(2u64, 0u64) == 3u64 && food_kind(3u64, 0u64) == 4u64
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"},{"title":"Two"},{"title":"Three"},{"title":"Four"},{"title":"Five"},{"title":"Six"}]}"#)
+    s.food = .Some(Food { kind: 0u64, bites: 3u8 })
+    for _ in 0..3u64 { bite(mut s) }
+    assert s.food is .None
+    s.food = .Some(Food { kind: 4u64, bites: 2u8 })
+    bite(mut s)
+    assert s.food == .Some(Food { kind: 4u64, bites: 1u8 })
+}
+
+test "nearest truck triggers only within arm's reach" {
+    let stages = layout(6u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let trucks = truck_layout(stages, paths, crowds)
+    assert nearest_truck(trucks[0].pos, trucks) is .Some(_)
+    let far = Point { x: trucks[0].pos.x + TRUCK_REACH + 2.0, z: trucks[0].pos.z }
+    assert nearest_truck(far, trucks) is .None
+}
+
+test "captured clicks and the eat button consume, dragging and pausing do not" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    s.entered = true; s.paused = false; s.locked = true
+    s.food = .Some(Food { kind: 0u64, bites: 4u8 })
+    let _ = on(mut s, .Down, web.Event.empty(), mut cmds)
+    assert s.food == .Some(Food { kind: 0u64, bites: 3u8 })
+    let _ = on(mut s, .Bite, web.Event.empty(), mut cmds)
+    assert s.food == .Some(Food { kind: 0u64, bites: 2u8 })
+    s.locked = false
+    let _ = on(mut s, .Down, web.Event.empty(), mut cmds)
+    assert s.dragging && s.food == .Some(Food { kind: 0u64, bites: 2u8 })
+    s.paused = true
+    let _ = on(mut s, .Bite, web.Event.empty(), mut cmds)
+    let _ = on(mut s, .Down, web.Event.empty(), mut cmds)
+    assert s.food == .Some(Food { kind: 0u64, bites: 2u8 })
+}

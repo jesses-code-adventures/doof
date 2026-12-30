@@ -1,0 +1,98 @@
+namespace bush
+
+pub const TRUCK_REACH: f32 = 3.6
+
+// Food kinds: 0 pie, 1 sausage roll, 2 curry, 3 egg-and-bacon roll, 4 beer.
+@derive(Copy, Eq)
+pub struct Food { pub kind: u64, pub bites: u8 }
+
+// Truck kinds: 0 pies & sausage rolls, 1 Nepalese curry, 2 egg-and-bacon, 3 beer.
+@derive(Copy)
+pub struct Truck { pub pos: Point, pub yaw: f32, pub kind: u64 }
+
+pub fn bites_for(kind: u64) -> u8 { if kind == 4u64 { 5u8 } else { 4u8 } }
+
+pub fn is_drink(kind: u64) -> bool { kind == 4u64 }
+
+pub fn food_name(kind: u64) -> str {
+    match kind {
+        0u64 => "pie",
+        1u64 => "sausage roll",
+        2u64 => "curry",
+        3u64 => "egg-and-bacon roll",
+        _ => "beer",
+    }
+}
+
+pub fn truck_menu(kind: u64) -> str {
+    match kind {
+        0u64 => "pies & sausage rolls",
+        1u64 => "Nepalese curry",
+        2u64 => "egg-and-bacon rolls",
+        _ => "cold beer",
+    }
+}
+
+// The pie van serves either a pie or a sausage roll, alternating.
+pub fn food_kind(truck_kind: u64, buy: u64) -> u64 {
+    match truck_kind {
+        0u64 => if buy % 2u64 == 0u64 { 0u64 } else { 1u64 },
+        1u64 => 2u64,
+        2u64 => 3u64,
+        _ => 4u64,
+    }
+}
+
+pub fn food_hint(food: Food) -> str {
+    let unit = if is_drink(food.kind) { "sips" } else { "bites" }
+    let verb = if is_drink(food.kind) { "drink" } else { "eat" }
+    "${food.bites} $unit · click to $verb"
+}
+
+pub fn bite(mut s: State) {
+    if s.food is .Some(food) {
+        s.food = if food.bites <= 1u8 { .None } else { .Some(Food { kind: food.kind, bites: food.bites - 1u8 }) }
+    }
+}
+
+pub fn nearest_truck(pos: Point, trucks: [Truck]) -> Option<u64> {
+    let best = -1i64
+    let dist = TRUCK_REACH
+    for i in 0..trucks.len() {
+        let d = distance(pos, trucks[i].pos)
+        if d < dist { best = i.to_i64(); dist = d }
+    }
+    if best < 0i64 { .None } else { .Some(best.to_u64()) }
+}
+
+pub fn truck_clear(p: Point, stages: [Stage], paths: [Trail], crowds: [CrowdLayout]) -> bool {
+    if !walkable(p, stages, paths) || !crowd_walkable(p, stages, crowds) { return false }
+    for path in paths { if trail_distance(p, path) < 3.2 { return false } }
+    true
+}
+
+pub fn truck_layout(stages: [Stage], paths: [Trail], crowds: [CrowdLayout]) -> Vec<Truck> {
+    // shortcut: trucks are nonblocking decor placed beside stages; add collision to walkable() if they ever sit on thoroughfares.
+    let out: Vec<Truck> = []
+    let offsets = [
+        Point { x: 12.5, z: -5.0 }, Point { x: 12.5, z: -2.0 },
+        Point { x: 12.5, z: 2.0 }, Point { x: 12.5, z: 5.0 },
+        Point { x: -12.5, z: -5.0 }, Point { x: -12.5, z: -2.0 },
+        Point { x: -12.5, z: 2.0 }, Point { x: -12.5, z: 5.0 },
+    ]
+    for i in 0..4u64 {
+        if i >= stages.len() { break }
+        let stage = stages[i]
+        let c = std.f32.cos(stage.yaw)
+        let s = std.f32.sin(stage.yaw)
+        for attempt in 0..offsets.len() {
+            let off = offsets[(i * 2u64 + attempt) % offsets.len()]
+            let p = Point { x: stage.center.x + c * off.x - s * off.z, z: stage.center.z + s * off.x + c * off.z }
+            if truck_clear(p, stages, paths, crowds) {
+                out.push(Truck { pos: p, yaw: stage.yaw, kind: i })
+                break
+            }
+        }
+    }
+    out
+}
