@@ -51,7 +51,7 @@ void main() {
 }`;
 
 const td = new TextDecoder("utf-8");
-const CONTEXT_OPTS = { antialias: false, depth: false, premultipliedAlpha: true };
+const CONTEXT_OPTS = { antialias: false, depth: true, premultipliedAlpha: true };
 const states = new WeakMap();
 
 function createGpuState(canvas, gl, onContextEvent) {
@@ -99,6 +99,10 @@ function resetObjects(st) {
   st.currentProgram = null;
   st.currentFbo = 0;
   st.emptyVAO = st.gl ? st.gl.createVertexArray() : null;
+  if (st.gl) {
+    st.gl.enable(st.gl.DEPTH_TEST);
+    st.gl.depthFunc(st.gl.LEQUAL);
+  }
 }
 
 function compileShader(gl, type, src) {
@@ -375,7 +379,7 @@ export function applyGpu(canvas, bytes, onContextEvent) {
       gl.viewport(u(), u(), u(), u());
     } else if (op === OP_CLEAR) {
       gl.clearColor(f(), f(), f(), f());
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     } else if (op === OP_SET_BLEND) {
       setBlend(gl, bytes[p++]);
     } else if (op === OP_UNIFORM_1F) {

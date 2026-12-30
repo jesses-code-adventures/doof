@@ -1,0 +1,225 @@
+namespace bush
+
+@derive(Copy)
+pub struct Actor {
+    pub pos: Point
+    pub yaw: f32
+    pub scale: f32 = 1.0
+    pub seed: f32
+    pub mode: f32
+    pub phase: f32
+    pub role: u64 = 0u64
+}
+
+pub fn actor_instances(s: State) -> Vec<Actor> {
+    let actors: Vec<Actor> = []
+    for i in 0..s.stages.len() {
+        let stage = s.stages[i]
+        let mode = song_cue(s.album.songs[i], s.clocks[i]).crowd
+        for person in 0..CROWD_SIZE {
+            if !crowd_present(s.crowds[i], person) { continue }
+            let local = crowd_position(i, person)
+            let pos = crowd_world(stage, local)
+            if distance(pos, s.pos) > 58.0 { continue }
+            actors.push(Actor {
+                pos: pos, yaw: stage.yaw + std.f32.atan2(0.0 - local.x, local.z), scale: stage.scale,
+                seed: hash(i.to_f32() + 73.0, person.to_f32() + 29.0),
+                mode: mode, phase: crowd_phase(s, s.album.songs[i]),
+                role: if person < 24u64 { 0u64 } else { person - 23u64 },
+            })
+        }
+    }
+    let walkers: Vec<RoamerPose> = []
+    for roamer in s.roamers {
+        let pose = roamer_pose(roamer, s.crowd_time)
+        if distance(pose.pos, s.pos) < 55.0 { walkers.push(pose) }
+    }
+    walkers.sort_by { a, b => distance(a.pos, s.pos).cmp(distance(b.pos, s.pos)) }
+    for i in 0..std.num.min(walkers.len(), 8u64) {
+        let pose = walkers[i]
+        let mode = if pose.walking { 3.0 } else { song_cue(s.album.songs[pose.stage], s.clocks[pose.stage]).crowd }
+        actors.push(Actor {
+            pos: pose.pos, yaw: pose.yaw, seed: pose.seed, mode: mode,
+            phase: s.crowd_time * (if pose.walking { 1.0 } else { 2.0 }),
+        })
+    }
+    let gathers: Vec<Gatherer> = []
+    for gather in s.gathers {
+        if distance(gather.pos, s.pos) < 45.0 { gathers.push(gather) }
+    }
+    gathers.sort_by { a, b => distance(a.pos, s.pos).cmp(distance(b.pos, s.pos)) }
+    for i in 0..std.num.min(gathers.len(), 6u64) {
+        let gather = gathers[i]
+        actors.push(Actor {
+            pos: gather.pos, yaw: gather.yaw, seed: gather.seed, mode: gather.mode, phase: s.crowd_time * 2.0,
+        })
+    }
+    actors
+}
+
+pub fn draw_people(mut s: State, mut g: web.GpuBuf, fresh: bool) {
+    let actors = actor_instances(s)
+    if actors.is_empty() { return }
+    let bytes = std.bytes.Bytes.new()
+    for actor in actors {
+        for value in [actor.pos.x, actor.pos.z, actor.yaw, actor.scale, actor.seed, actor.mode, actor.phase, actor.role.to_f32()] {
+            bytes.push_u32_le(std.f32.to_bits(value))
+        }
+    }
+    if fresh || bytes.len() > s.actor_capacity {
+        g.create_buffer(1u32, bytes.view_of(), true)
+        s.actor_capacity = bytes.len()
+    } else { g.update_buffer(1u32, 0u32, bytes.view_of()) }
+    g.bind_attrib_instanced(1u32, 0u32, 4u32, 32u32, 0u32, 1u32)
+    g.bind_attrib_instanced(1u32, 1u32, 4u32, 32u32, 16u32, 1u32)
+    g.draw_arrays_instanced(web.GPU_TRIANGLES, 0u32, 6u32, actors.len().to_u32())
+}
+
+pub fn actor_vertex() -> str {
+    let pose = person_pose_glsl()
+    let body = r#"
+layout(location=0) in vec4 a_actor;
+layout(location=1) in vec4 a_pose;
+uniform vec2 u_resolution,u_look;
+uniform vec3 u_eye;
+out vec2 v_uv;
+flat out vec4 v_actor,v_pose;
+flat out vec3 v_joints[11],v_beatBasis;
+vec3 cameraPoint(vec3 p) {
+    p-=u_eye;
+    float c=cos(u_look.x),s=sin(u_look.x);
+    p.xz=mat2(c,-s,s,c)*p.xz;
+    c=cos(u_look.y); s=sin(u_look.y);
+    p.yz=mat2(c,s,-s,c)*p.yz;
+    return p;
+}
+void main() {
+    v_actor=a_actor; v_pose=a_pose;
+    vec3 rhythm;
+    personPose(a_pose.x,a_pose.y,a_pose.z,int(a_pose.w),v_joints,rhythm);
+    v_beatBasis=vec3(rhythm.x,cos(a_actor.z),sin(a_actor.z));
+    vec3 extent=actorExtent(a_pose);
+    vec2 lo=vec2(1e6),hi=vec2(-1e6);
+    int front=0;
+    for(int i=0;i<8;i++) {
+        vec3 corner=vec3((i&1)==0?-extent.x:extent.x,(i&2)==0?-.1:2.*extent.y-.1,(i&4)==0?-extent.z:extent.z);
+        vec3 p=cameraPoint(vec3(a_actor.x,0,a_actor.y)+corner*a_actor.w);
+        if(p.z<-.01) {
+            vec2 projected=p.xy/(-p.z*.68);
+            projected.x/=u_resolution.x/u_resolution.y;
+            lo=min(lo,projected); hi=max(hi,projected); front++;
+        }
+    }
+    if(front==0) { gl_Position=vec4(2,2,0,1); v_uv=vec2(0); return; }
+    if(front<8) { lo=vec2(-1); hi=vec2(1); }
+    lo=clamp(lo,vec2(-1),vec2(1)); hi=clamp(hi,vec2(-1),vec2(1));
+    vec2 corners[6]=vec2[6](vec2(0,0),vec2(1,0),vec2(0,1),vec2(0,1),vec2(1,0),vec2(1,1));
+    vec2 screen=mix(lo,hi,corners[gl_VertexID]);
+    gl_Position=vec4(screen,0,1);
+    v_uv=screen*.5+.5;
+}"#
+    "#version 300 es\nprecision highp float;\n$pose\n$body"
+}
+
+pub fn person_pose_glsl() -> str {
+    r#"
+const float PI=3.14159265;
+vec3 actorExtent(vec4 pose) {
+    float radius=pose.w==1.?1.8:pose.w==2.?1.3:.95;
+    bool stick=pose.w==0. && fract(pose.x*17.)<.22;
+    float height=stick?3.5:pose.w==0. && pose.y<.5?1.8:2.5;
+    return vec3(radius,(height+.1)*.5,radius);
+}
+vec3 footPosition(float side,float mode,float phase,float seed) {
+    if(mode<.5) return vec3(-side*.18,.09,-.55);
+    if(mode<1.5) return vec3(side*.19,.10,-.12);
+    if(mode>2.5) {
+        float f=fract(phase+seed+(side<0.?.5:0.));
+        float z=f<.5?-.3+1.2*f:.3-1.2*(f-.5);
+        return vec3(side*.18,.10+.22*max(0.,sin((f-.5)*2.*PI)),z-.08);
+    }
+    float step=sin(phase*2.*PI+seed*19.+(side<0.?PI:0.));
+    return vec3(side*(.22+.10*cos(phase*PI+seed*7.)),.10+.22*max(0.,step),-.12+.24*step);
+}
+void personPose(float seed,float mode,float phase,int role,out vec3 joints[11],out vec3 rhythm) {
+    if(role>0) mode=1.;
+    float beat=phase*2.*PI,wave=mode>2.5?cos(beat+seed*2.*PI):sin(beat+seed*19.);
+    float idle=sin(beat*.23+seed*13.);
+    rhythm=vec3(beat,wave,idle);
+    float sway=mode<.5?.045*idle:(mode<1.5?.07:.16)*wave;
+    float bounce=mode>2.5?.035*abs(sin(beat)):mode>1.5?.09*(1.+sin(beat*2.+seed*11.)):0.;
+    vec3 hip=vec3(sway,mode<.5?.34:.88+bounce,0);
+    vec3 chest=hip+vec3(sway*.5,.43+.012*sin(beat*.19+seed*7.),-.03+.018*idle);
+    joints[0]=hip; joints[1]=chest;
+    joints[2]=chest+vec3(.018*cos(beat*.13+seed*13.),.32+.012*idle,-.01);
+    for(int i=0;i<2;i++) {
+        float s=i==0?-1.:1.;
+        vec3 foot=footPosition(s,mode,phase,seed);
+        vec3 knee=mode<.5?vec3(s*.37,.15,-.33):mix(hip+vec3(s*.14,0,0),foot,.5)+vec3(0,.02,-.14);
+        vec3 elbow=mode<.5?vec3(s*.39,.54,-.26):chest+vec3(s*.36,-.22,-.04);
+        vec3 hand=mode<.5?knee+vec3(0,.09,-.02):chest+vec3(s*.42,-.1,-.25);
+        if(mode<.5) { elbow+=vec3(0,.02*idle,0); hand+=vec3(s*.015*idle,.025*idle,0); }
+        if(mode>1.5 && mode<2.5) {
+            elbow=chest+vec3(s*(.35+.08*wave),.1,-.02);
+            hand=chest+vec3(s*(.4+.12*wave),.35+.18*sin(beat+s+seed*9.),-.15);
+        }
+        if(mode>2.5) { elbow=chest+vec3(s*.31,-.19,s*.14*wave); hand=chest+vec3(s*.32,-.40,s*.28*wave); }
+        if(role>0) hand=vec3(s*.55,1.22,-.18);
+        if(role==0 && s>0. && fract(seed*17.)<.22) hand=vec3(.55,1.12,.1);
+        joints[3+i]=foot; joints[5+i]=knee; joints[7+i]=elbow; joints[9+i]=hand;
+    }
+}"#
+}
+
+pub fn actor_shader() -> str {
+    let common = shader_library()
+    let body = r#"
+flat in vec4 v_actor,v_pose;
+vec2 actorShape(vec3 p) { return personShape(p,v_pose.x,v_pose.y,v_pose.z,int(v_pose.w)); }
+void main() {
+    vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
+    vec3 rd=normalize(vec3(uv*.68,-1.));
+    float cp=cos(u_look.y),sp=sin(u_look.y);
+    rd.yz=mat2(cp,-sp,sp,cp)*rd.yz;
+    float cy=cos(u_look.x),sy=sin(u_look.x);
+    rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
+    float c=v_beatBasis.y,s=v_beatBasis.z,scale=v_actor.w;
+    mat2 rotation=mat2(c,-s,s,c);
+    vec3 ro=(u_eye-vec3(v_actor.x,0,v_actor.y))/scale,dir=rd;
+    ro.xz=rotation*ro.xz; dir.xz=rotation*dir.xz;
+    vec3 extent=actorExtent(v_pose),inv=1./(dir+vec3(1e-8)),center=vec3(0,extent.y-.1,0);
+    vec3 a=(-extent-(ro-center))*inv,b=(extent-(ro-center))*inv;
+    vec3 near=min(a,b),far=max(a,b);
+    float t=max(.03/scale,max(max(near.x,near.y),near.z));
+    float end=min(55./scale,min(min(far.x,far.y),far.z));
+    float material=0.;
+    vec3 p=ro;
+    bool found=false;
+    for(int i=0;i<80;i++) {
+        if(t>end) break;
+        p=ro+dir*t;
+        vec2 hit=actorShape(p);
+        if(hit.x<.002+t*.0002) { found=true; material=hit.y; break; }
+        t+=max(hit.x*.8,.003);
+    }
+    if(!found) discard;
+    vec2 e=vec2(1,-1)*.008;
+    vec3 n=vec3(0);
+    for(int i=0;i<u_normalSamples;i++) {
+        vec3 offset=i==0?e.xyy:i==1?e.yyx:i==2?e.yxy:e.xxx;
+        n+=offset*actorShape(p+offset).x;
+    }
+    n=dot(n,n)>1e-12?normalize(n):-dir;
+    n.xz=transpose(rotation)*n.xz;
+    float metres=t*scale;
+    vec3 world=u_eye+rd*metres,cell=stageCell(world.xz);
+    vec3 col=lightAt(world,n,material,cell);
+    float fog=1.-exp(-metres*(.015+.012*exp(-max(world.y,0.)*.32)));
+    col=mix(col,fogColor+vec3(.015,.025,.025)*noise(world.xz*.04+u_time*.009),fog);
+    col=pow(max(1.-exp(-col*1.3),vec3(0)),vec3(.78));
+    col*=1.-.22*dot(v_uv-.5,v_uv-.5);
+    fragColor=vec4(col,1);
+    gl_FragDepth=metres/125.;
+}"#
+    "#version 300 es\n#define NEAR_PASS 0\n#define ACTOR_PASS 1\n$common\n$body"
+}

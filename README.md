@@ -27,7 +27,7 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 - **Touch:** left thumb pad to walk, drag the world with the other thumb to look.
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Switching tabs or windows keeps audio playing; movement controls clear and hidden-tab rendering sleeps.
-- The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting. World resolution also adjusts automatically under load; the HUD stays sharp and crowd motion stays on.
+- The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting. Nearby detail keeps that quality under load; only the distant view scales down automatically. The HUD stays sharp and crowd motion stays on.
 - Reduced-motion preferences freeze tree sway and drifting motes and slow cloud drift; lighting stays **Reactive by default** regardless of the motion setting.
 - The pause menu's **Lighting** setting switches between **Reactive** (default) and **Gentle**. Gentle slows the response and keeps beams stationary for anyone who prefers it.
 
@@ -219,10 +219,11 @@ Each stage measures its own **pre-distance-filter** bass, midrange, and treble. 
 - `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.
 - `app/app.blood`, `view.blood`, `exports.blood`: Blood state, movement, settings, blood-web views and WASM exports.
 - `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
+- `app/people_art.blood`: bounded, instanced people rendering, cached animated skeletons, and shared scene depth.
 - `app/trucks.blood`, `app/food_view.blood`: free purchases, bite/sip state, and the held-item view.
 - `site/main.blood`: Blood static site build with blood-web's `web_build.Site`.
 - `public/platform.js`: narrow browser bridge via official blood-web hooks/ports: pointer lock, streaming media, Web Audio nodes, and spectrum measurement. No world or mix-curve logic in JavaScript.
-- `public/runtime/`: blood-web DOM/GPU adapters, based on `0cad9e775519704e4b986a0b8c9a15ffa6078bd4`; the GPU adapter adds video-frame uploads with preserved texture bindings. MIT license alongside.
+- `public/runtime/`: blood-web DOM/GPU adapters, based on `0cad9e775519704e4b986a0b8c9a15ffa6078bd4`; the GPU adapter adds video-frame uploads with preserved texture bindings and a shared depth buffer for scenery/people. MIT license alongside.
 - `scripts/serve.py`: local preview with bounded HTTP byte ranges so audio streams cannot occupy all connections and starve video.
 
 ```sh
@@ -234,15 +235,15 @@ bun tests/gpu.test.mjs
 python3 -m unittest discover -s tests -p '*_test.py'
 ```
 
-With the local preview running, `bun tests/browser-check.mjs` checks the shader geometry, style selection after moving between stages, video/fullscreen, audio, touch controls, and walking to all four vans to buy/consume every item in headless Chrome on macOS. Set `DOOF_URL=https://doof.soundsystems.dev` to test production instead. It requires Bun and Google Chrome; screenshots are written to `target/`. `DOOF_FOOD_ONLY=1` runs just the purchase/consume flow. `DOOF_PROFILE_ONLY=1` records fixed-view GPU timings in `target/render-performance.json`, using GPU timer queries when available.
+With the local preview running, `bun tests/browser-check.mjs` checks shader geometry, actual instanced-person projection/animation/occlusion, style selection after moving between stages, video/fullscreen, audio, touch controls, and walking to all four vans to buy/consume every item in headless Chrome on macOS. Set `DOOF_URL=https://doof.soundsystems.dev` to test production instead. It requires Bun and Google Chrome; screenshots are written to `target/`. `DOOF_FOOD_ONLY=1` runs just the purchase/consume flow. `DOOF_PROFILE_ONLY=1` replays complete GPU frames at their actual resolutions and records initial/settled timings and live frame cadence in `target/render-performance.json`, using GPU timer queries when available.
 
 ## Current limits
 
-This is a procedural, stylized first version, not a photorealistic forest. The ray-marched view caps internal resolution for device performance, then reduces it below 40 fps and slowly restores it above 55 fps. Busy views can look softer; text, controls and held food stay at display resolution. Detailed people remain the main GPU cost. Test on actual phones before publishing.
+This is a procedural, stylized first version, not a photorealistic forest. A depth-guided detail pass keeps the first **10 metres** at the selected quality (up to 650,000 pixels normally, 260,000 on Low), then smoothly blends to the softer distant pass over **10–14 metres**. The distant pass starts conservatively to avoid a slow warm-up, reduces resolution below 40 fps and slowly restores it above 55 fps; nearby detail is no longer reduced by load. Refinement uses neighbouring depth samples and an analytic ground intersection; bare ground reuses smooth lighting while sampling its fine grain at the nearby resolution. Isolated static props smaller than a coarse pixel may still be missed. Text, controls and held food stay at display resolution. Test actual phones before publishing.
 
 Low shrubs are decorative, stay clear of stages and trails, and render within 65 metres to limit mobile GPU cost. Vegetation placement is cached in a texture rather than recalculated at every ray step.
 
-Crowds are stylized procedural figures. Roamers follow precomputed stage-and-trail routes rather than free-roaming AI. Crowd geometry renders within 55 metres, with the nearest eight roaming people drawn; test crowd-heavy views on actual phones before publishing.
+Crowds are stylized procedural figures, rendered as bounded GPU instances instead of being evaluated inside every scenery ray sample. Animated joints and orientation are computed before fragment tracing; shared depth preserves occlusion between people and scenery. Bounds account for seated/standing poses and props without changing outfits or animations. Stage lookups are reused until rays cross a stage-cell boundary. Roamers follow precomputed stage-and-trail routes rather than free-roaming AI. Crowd geometry renders within 55 metres, with the nearest eight roaming people drawn; test crowd-heavy views on actual phones before publishing.
 
 Audio streams rather than fully decoding an entire album into WASM memory, but every configured nonempty track currently has an active looping media element while exploring. Browser decoder/network limits still apply to very large albums; virtualize distant streams if that becomes necessary. Reactive lighting updates at approximately 12 Hz and is smoothed in Web Audio.
 

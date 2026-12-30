@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderProbe, renderPerformance } from "./render-probe.mjs";
+import { renderProbe, renderPerformance, actorRenderProbe } from "./render-probe.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const profile = await mkdtemp(join(tmpdir(), "bush-browser-"));
 const child = Bun.spawn([
@@ -63,7 +63,16 @@ run: try {
   await send("Runtime.enable");
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
-    window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[];
+    window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[]; window.__renderPasses=[]; window.__actors=[];
+    const caps=window.__bw_caps ||= {};
+    let gpu;
+    Object.defineProperty(caps,"gpu",{configurable:true,get(){return gpu},set(fn){
+      gpu=(canvas,bytes,...rest)=>{
+        const frame=bytes.slice();
+        window.__replayFrame=()=>fn(canvas,frame,...rest);
+        return fn(canvas,bytes,...rest);
+      };
+    }});
     // A stale preference from the removed setting must not freeze the crowd.
     try { localStorage.setItem("bush-crowd-motion", "0"); } catch {}
     const locations=new WeakMap(), getLocation=WebGL2RenderingContext.prototype.getUniformLocation, upload=WebGL2RenderingContext.prototype.uniform4fv;
@@ -71,6 +80,37 @@ run: try {
     WebGL2RenderingContext.prototype.uniform4fv=function(l,v,...rest){if(locations.get(l)==="u_music[0]"){__lightSamples.push(Array.from(v));if(__lightSamples.length>100)__lightSamples.shift()}return upload.call(this,l,v,...rest)};
     const raf=window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame=callback=>raf(time=>{__renderTimes.push(time);if(__renderTimes.length>300)__renderTimes.shift();callback(time)});
+    const draw=WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays=function(...args){
+      if(__renderPasses.length<2){
+        const p=this.getParameter(this.CURRENT_PROGRAM);
+        const near=this.getAttachedShaders(p).some(s=>this.getShaderSource(s).includes("#define NEAR_PASS 1"));
+        if(!near) window.__worldProgram=p;
+        __renderPasses.push({near:near?1:0,offscreen:!!this.getParameter(this.FRAMEBUFFER_BINDING),viewport:Array.from(this.getParameter(this.VIEWPORT)),canvas:[this.canvas.width,this.canvas.height]});
+      }
+      return draw.apply(this,args);
+    };
+    window.__worldUniform=name=>{
+      const gl=world.getContext("webgl2"),p=window.__worldProgram;
+      return gl.getUniform(p,getLocation.call(gl,p,name));
+    };
+    const instanced=WebGL2RenderingContext.prototype.drawArraysInstanced;
+    WebGL2RenderingContext.prototype.drawArraysInstanced=function(...args){
+      if(!window.__actorProgram) window.__actorProgram=this.getParameter(this.CURRENT_PROGRAM);
+      return instanced.apply(this,args);
+    };
+    const buffers=["bufferData","bufferSubData"];
+    for(const name of buffers){
+      const original=WebGL2RenderingContext.prototype[name];
+      WebGL2RenderingContext.prototype[name]=function(...args){
+        const data=args[name==="bufferData"?1:2];
+        if(data instanceof Uint8Array && data.byteLength && data.byteLength%32===0){
+          const values=new Float32Array(data.slice().buffer);
+          __actors=Array.from({length:values.length/8},(_,i)=>Array.from(values.slice(i*8,i*8+8)));
+        }
+        return original.apply(this,args);
+      };
+    }
     window.Audio = new Proxy(window.Audio, { construct(T,args) { const m = new T(...args); window.__media.push(m); return m; } });
     window.AudioContext = new Proxy(window.AudioContext, { construct(T,args) { const c = new T(...args); window.__contexts.push(c); return c; } });
     document.addEventListener("bw-port", e => { const m=JSON.parse(e.detail); if(m.kind==="configure") { for(const v of document.querySelectorAll("video")) if(!__media.includes(v)) __media.push(v); } if(m.kind==="frame") { window.__frames.push(m); if(window.__frames.length>100) window.__frames.shift(); } }, true);
@@ -82,13 +122,39 @@ run: try {
   let image;
   if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
+  const passes = await evaluate("__renderPasses");
+  assert.deepEqual(passes.map(p => [p.near, p.offscreen]), [[0, true], [1, false]]);
+  assert.deepEqual(passes[1].viewport, [0, 0, ...passes[1].canvas], "nearby geometry must keep its own high-resolution pass");
+  assert.ok(passes[1].canvas[0] > 900, "the nearby pass must not start at the old adaptive minimum");
+  assert.ok(passes[0].viewport[2] < passes[1].viewport[2], "only the distant pass should use adaptive resolution");
   const performanceChecks = await evaluate(`(${renderPerformance.toString()})()`);
   console.log("render timing", performanceChecks);
   assert.equal(performanceChecks.glError, 0);
   assert.ok(Object.values(performanceChecks.milliseconds).every(ms => Number.isFinite(ms) && ms > 0));
   await Bun.write("target/render-performance.json", JSON.stringify(performanceChecks, null, 2));
-  if (process.env.DOOF_PROFILE_ONLY) break run;
+  if (process.env.DOOF_PROFILE_ONLY) {
+    await evaluate("__renderTimes=[]");
+    await click("#enter");
+    await evaluate("new Promise(r=>setTimeout(r,10000))");
+    const cadence = await evaluate(`(() => {
+      const times=__renderTimes.slice(-31);
+      return {canvas:[world.width,world.height],fps:1000*(times.length-1)/(times.at(-1)-times[0])};
+    })()`);
+    console.log("near-detail cadence", cadence);
+    image = await send("Page.captureScreenshot", { format: "png" });
+    await Bun.write("target/near-detail.png", Buffer.from(image.data, "base64"));
+    await click(".quiet-button");
+    await wait("document.querySelector('#pause-menu').open");
+    await evaluate("new Promise(r=>setTimeout(r,150))");
+    const settled = await evaluate(`(${renderPerformance.toString()})()`);
+    console.log("settled GPU frame", settled);
+    await Bun.write("target/render-performance.json", JSON.stringify({ initial: performanceChecks, settled, cadence }, null, 2));
+    break run;
+  }
   const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
+  const actorChecks = await evaluate(`(${actorRenderProbe.toString()})()`);
+  console.log("instanced people", actorChecks);
+  assert.ok(Object.values(actorChecks).every(Boolean), "instanced people must animate, project correctly and respect scene depth");
   console.log("geometry/cloud probes", renderChecks);
   assert.ok(renderChecks.speakers.every(Boolean));
   assert.ok(renderChecks.styles.every(Boolean));
@@ -100,13 +166,13 @@ run: try {
   assert.ok(renderChecks.bareTrees.every(Boolean), "bare trees must have forked branches, open crowns, and bounded geometry");
   assert.ok(renderChecks.crowdPoses.every(Boolean), "all crowd modes, including seated people, must visibly animate");
   assert.ok(renderChecks.doofstick && renderChecks.dragonStaff && renderChecks.poi, "doofsticks, rotating dragon staffs, and poi must render");
-  assert.ok(renderChecks.crowdLayout, "crowd placement and masks must agree with Blood and leave the centre aisle clear");
+  assert.ok(renderChecks.actorBounds, "tight actor bounds must contain seated, dancing, walking and performer poses");
   assert.ok(renderChecks.noHandOrbs, "ordinary spectators and dragon-staff spinners must not hold poi balls");
   assert.ok(renderChecks.dancingFeet && renderChecks.walkingFeet, "dancing and walking feet must lift and step");
   assert.ok(renderChecks.outfits.every(Boolean), "all eight outfit archetypes must render valid, distinct clothing palettes");
-  assert.ok(renderChecks.roamer, "roaming people must render in world coordinates with a walking gait");
-  assert.ok(renderChecks.overlappingPeople, "bounds must not hide a closer limb from a neighbouring person");
-  assert.ok(renderChecks.gather, "pathside conversation groups must render in world coordinates");
+  assert.ok(renderChecks.nearDetailRange, "near detail must stay sharp through 10 m and blend smoothly to 14 m");
+  assert.ok(renderChecks.surfaceDepth, "coarse depth must distinguish ground, solid objects, and sky without wrapping");
+  assert.ok(renderChecks.stageCellExit, "cached stage cells must switch exactly at their Voronoi boundaries");
   assert.ok(renderChecks.truck && renderChecks.truckDetail, "food trucks must render their body, awning, sign, and wheels");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
@@ -120,10 +186,10 @@ run: try {
   const startupRender = await evaluate("({canvas:[world.width,world.height],frameMs:__renderTimes.slice(1).map((t,i)=>t-__renderTimes[i])})");
   assert.equal(await evaluate("__contexts[0].state"), "running");
   await wait("__lightSamples.at(-1)?.some((v,i)=>i%4>0 && v>0.01)");
-  console.log("lighting by default", await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return {strength:gl.getUniform(p,gl.getUniformLocation(p,'u_reactive')),motion:gl.getUniform(p,gl.getUniformLocation(p,'u_motion')),bands:__lightSamples.at(-1)}})()"));
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()"));
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_cloudTime'))>0 && gl.getUniform(p,gl.getUniformLocation(p,'u_time'))===0})()"));
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]>0})()"),
+  console.log("lighting by default", await evaluate("({strength:__worldUniform('u_reactive'),motion:__worldUniform('u_motion'),bands:__lightSamples.at(-1)})"));
+  assert.ok(await evaluate("__worldUniform('u_reactive')===1 && __worldUniform('u_motion')===1"));
+  assert.ok(await evaluate("__worldUniform('u_cloudTime')>0 && __worldUniform('u_time')===0"));
+  assert.ok(await evaluate("__actors[0]?.[6]>0"),
     "crowds must animate by default even when the OS requests reduced motion");
   const clip = { x: 500, y: 520, width: 440, height: 180, scale: 1 };
   const lightA = await send("Page.captureScreenshot", { format: "png", clip });
@@ -135,16 +201,16 @@ run: try {
   await click(".quiet-button");
   await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
   await click("#pause-menu > button.setting:nth-of-type(2)");
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return matchMedia('(prefers-reduced-motion: reduce)').matches && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===0})()"));
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return Array.from(gl.getUniform(p,gl.getUniformLocation(p,'u_rhythm[0]'))).slice(0,3).every(v=>v===0)})()"));
+  assert.ok(await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches && __worldUniform('u_motion')===0"));
+  assert.ok(await evaluate("Array.from(__worldUniform('u_rhythm[0]')).slice(0,3).every(v=>v===0)"));
   await click("#pause-menu > button.setting:nth-of-type(2)");
   assert.equal(await evaluate("document.querySelector('#crowd-motion')"), null,
     "crowds must not have a motion setting");
   await click("#resume");
   await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
-  const crowdPhase = () => evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]})()");
+  const crowdPhase = () => evaluate("__actors[0][6]");
   const startPhase = await crowdPhase();
-  await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]>${startPhase + 0.4}})()`);
+  await wait(`__actors[0]?.[6]>${startPhase + 0.4}`);
   assert.equal(await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches"), true,
     "default crowd animation must not change the system preference");
   await click(".quiet-button");
@@ -161,24 +227,23 @@ run: try {
     await evaluate(`__media.find(m=>m.src.endsWith('/always%20there.mp3')).currentTime=${beat * 60 / 134}`);
     await click("#resume");
     await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
-    await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);const c=gl.getUniform(p,gl.getUniformLocation(p,'u_colors[0]'));return ${JSON.stringify(expectedColor)}.every((v,i)=>Math.abs(c[i]-v/255)<.005)})()`);
-    await wait(`(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[0]===${expectedCrowd}})()`);
+    await wait(`${JSON.stringify(expectedColor)}.every((v,i)=>Math.abs(__worldUniform('u_colors[0]')[i]-v/255)<.005)`);
+    await wait(`__actors[0]?.[5]===${expectedCrowd}`);
     const screenshot = await send("Page.captureScreenshot", { format: "png" });
     await Bun.write(`target/crowd-${["seated", "swaying", "dancing"][expectedCrowd]}.png`, Buffer.from(screenshot.data, "base64"));
   };
   await seekAlways(288.1, [196, 137, 232], 1);
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);const c=gl.getUniform(p,gl.getUniformLocation(p,'u_colors[0]')),s=gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'));return c.slice(0,3).some((v,i)=>Math.abs(v-s[i])>.02)})()"), "a base colour must generate a non-monochrome palette");
+  assert.ok(await evaluate("__worldUniform('u_colors[0]').slice(0,3).some((v,i)=>Math.abs(v-__worldUniform('u_secondary[0]')[i])>.02)"), "a base colour must generate a non-monochrome palette");
   await seekAlways(512.1, [242, 173, 109], 2);
   await seekAlways(0, [242, 173, 109], 0);
   console.log("Timeline checks passed: media seeking, section palette overrides, inheritance, and restart.");
-  const roamerState = `(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);
-    const n=gl.getUniform(p,gl.getUniformLocation(p,'u_roamerCount'));
-    return Array.from({length:n},(_,i)=>Array.from(gl.getUniform(p,gl.getUniformLocation(p,'u_roamers['+i+']'))));})()`;
+  const roamerState = `__actors.filter(a=>a[5]===3).map(a=>[a[0],a[1],a[2],a[5]+a[4]])`;
   await wait(`${roamerState}.some(r=>Math.floor(r[3])===3)`);
   const departing = (await evaluate(roamerState)).find(r=>Math.floor(r[3])===3);
   const tag = departing[3] - Math.floor(departing[3]);
   await wait(`${roamerState}.some(r=>Math.abs((r[3]-Math.floor(r[3]))-${tag})<.0001 && Math.hypot(r[0]-${departing[0]},r[1]-${departing[1]})>.4)`);
   const settledRender = await evaluate("({canvas:[world.width,world.height],frameMs:__renderTimes.slice(-31).slice(1).map((t,i)=>t-__renderTimes.slice(-31)[i])})");
+  assert.deepEqual(settledRender.canvas, startupRender.canvas, "load must not lower the nearby render resolution");
   const cadence = sample => ({ canvas: sample.canvas, fps: 1000 * sample.frameMs.length / sample.frameMs.reduce((a, b) => a + b, 0) });
   console.log("adaptive rendering", { startup: cadence(startupRender), settled: cadence(settledRender) });
   await Bun.write("target/adaptive-render-performance.json", JSON.stringify({ startup: startupRender, settled: settledRender }, null, 2));
@@ -186,7 +251,7 @@ run: try {
   await Bun.write("target/walking-between-stages.png", Buffer.from(image.data, "base64"));
   console.log("Roaming passed: an audience member leaves their place and changes world position while walking.");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
-  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_reactive'))===1 && gl.getUniform(p,gl.getUniformLocation(p,'u_motion'))===1})()");
+  await wait("__worldUniform('u_reactive')===1 && __worldUniform('u_motion')===1");
   const escape = async () => {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -208,7 +273,7 @@ run: try {
   await click(".stage-directory summary");
   await click(".stage-directory button:nth-of-type(4)");
   await wait("document.querySelector('.location-name')?.textContent === 'Pollen' && !document.querySelector('#pause-menu').open");
-  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'))[3]===2})()");
+  await wait("__worldUniform('u_secondary[0]')[3]===2");
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/totems-stage.png", Buffer.from(image.data, "base64"));
   console.log("pollen", await evaluate("({location:document.querySelector('.location-name').textContent,frame:__frames.at(-1)})"));
@@ -220,7 +285,7 @@ run: try {
   assert.ok((afterWalk.x-beforeWalk.x)*Math.sin(beforeWalk.yaw) - (afterWalk.z-beforeWalk.z)*Math.cos(beforeWalk.yaw) > 0);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
   await wait("__frames.at(-1).y > 1.9");
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_eye'))[1]>1.8})()"), "Space must lift the camera");
+  assert.ok(await evaluate("__worldUniform('u_eye')[1]>1.8"), "Space must lift the camera");
   await wait("Math.abs(__frames.at(-1).y-1.72)<.001");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, autoRepeat: true });
   await evaluate("new Promise(r=>setTimeout(r,200))");
@@ -242,8 +307,8 @@ run: try {
   await click(".stage-directory button:nth-of-type(5)");
   await wait("document.querySelector('.location-name')?.textContent === 'Seeing' && !document.querySelector('#pause-menu').open");
   await wait("(() => {const v=document.querySelector('.video-screen[data-active]'); return v?.readyState>=2 && !v.paused && v.currentTime>0})()");
-  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_secondary[0]'))[3]===1})()");
-  assert.ok(await evaluate("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM),v=document.querySelector('.video-screen[data-active]');return Math.abs(gl.getUniform(p,gl.getUniformLocation(p,'u_videoAspect'))-v.videoWidth/v.videoHeight)<.001})()"));
+  await wait("__worldUniform('u_secondary[0]')[3]===1");
+  assert.ok(await evaluate("(() => {const v=document.querySelector('.video-screen[data-active]');return Math.abs(__worldUniform('u_videoAspect')-v.videoWidth/v.videoHeight)<.001})()"));
   assert.ok(await evaluate("__media.includes(document.querySelector('.video-screen[data-active]')) && !__media.some(m=>m.src.endsWith('/seeing.mp3'))"));
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/video-stage.png", Buffer.from(image.data, "base64"));
@@ -309,7 +374,7 @@ run: try {
   await wait("window.__media?.length === 6 && document.querySelector('#platform')?.__bid");
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false && document.querySelector('#joystick')");
-  await wait("(() => {const gl=world.getContext('webgl2'),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,'u_crowds[0]'))[1]>0})()");
+  await wait("__actors[0]?.[6]>0");
   assert.equal(await evaluate("document.querySelector('#crowd-motion')"), null,
     "reloading must not reintroduce a crowd motion setting");
   const joy = await evaluate("(() => {const r=document.querySelector('#joystick').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1};})()");
@@ -363,12 +428,11 @@ run: try {
       await evaluate("new Promise(r=>setTimeout(r,200))");
     }
     const [tx, tz, yaw] = await evaluate(`(() => {
-      const gl=world.getContext("webgl2"),p=gl.getParameter(gl.CURRENT_PROGRAM);
-      return Array.from(gl.getUniform(p,gl.getUniformLocation(p,"u_trucks[${truck}]"))).slice(0,3);
+      return Array.from(__worldUniform("u_trucks[${truck}]")).slice(0,3);
     })()`);
     const start = await evaluate("__frames.at(-1)");
     const side = (tx - start.x) * Math.cos(yaw) + (tz - start.z) * Math.sin(yaw);
-    const scale = await evaluate(`(() => {const gl=world.getContext("webgl2"),p=gl.getParameter(gl.CURRENT_PROGRAM);return gl.getUniform(p,gl.getUniformLocation(p,"u_stages[0]"))[3]})()`);
+    const scale = await evaluate(`__worldUniform("u_stages[0]")[3]`);
     const approach = (truck ? 7.9 : 13.9) * scale;
     const front = { x: start.x + Math.sin(yaw) * approach, z: start.z - Math.cos(yaw) * approach };
     await walkTo(front.x, front.z, 0.18);

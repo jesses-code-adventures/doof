@@ -1,120 +1,122 @@
-// Compare identical frames with expensive scene groups enabled/disabled.
+// Replay the real command buffer, measuring every pass at its actual resolution.
 export async function renderPerformance() {
   const gl = document.querySelector("#world").getContext("webgl2");
-  const program = gl.getParameter(gl.CURRENT_PROGRAM);
-  const viewport = gl.getParameter(gl.VIEWPORT);
-  const names = ["u_roamerCount", "u_gatherCount", "u_truckCount"];
-  const locations = names.map(name => gl.getUniformLocation(program, name));
-  const counts = locations.map(location => gl.getUniform(program, location));
   const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
-  const samples = {};
-  const source = gl.getAttachedShaders(program).map(shader => ({
-    type: gl.getShaderParameter(shader, gl.SHADER_TYPE), text: gl.getShaderSource(shader),
-  }));
-  const uniforms = Array.from({ length: gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) }, (_, i) => {
-    const u = gl.getActiveUniform(program, i), values = [];
-    for (let j = 0; j < u.size; j++) {
-      const name = u.size > 1 ? u.name.replace("[0]", `[${j}]`) : u.name;
-      const value = gl.getUniform(program, gl.getUniformLocation(program, name));
-      values.push(...(typeof value === "number" ? [value] : value));
-    }
-    return { name: u.name, type: u.type, values };
-  });
-  const variants = [];
-  const variant = (transform) => {
-    const shaders = source.map(({ type, text }) => {
-      const changed = type === gl.FRAGMENT_SHADER ? transform(text) : text;
-      if (type === gl.FRAGMENT_SHADER && changed === text) throw new Error("Profiling variant did not change the shader");
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, changed); gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
-      return sh;
-    });
-    const p = gl.createProgram();
-    shaders.forEach(sh => gl.attachShader(p, sh)); gl.linkProgram(p);
-    shaders.forEach(sh => gl.deleteShader(sh));
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    gl.useProgram(p);
-    for (const u of uniforms) {
-      const loc = gl.getUniformLocation(p, u.name);
-      if (loc === null) continue;
-      if (u.type === gl.FLOAT) gl.uniform1fv(loc, u.values);
-      else if (u.type === gl.FLOAT_VEC2) gl.uniform2fv(loc, u.values);
-      else if (u.type === gl.FLOAT_VEC3) gl.uniform3fv(loc, u.values);
-      else if (u.type === gl.FLOAT_VEC4) gl.uniform4fv(loc, u.values);
-      else gl.uniform1iv(loc, u.values);
-    }
-    variants.push(p);
-  };
-  const measure = async (name, disabled) => {
-    const current = gl.getParameter(gl.CURRENT_PROGRAM);
-    names.forEach((name, i) => gl.uniform1i(gl.getUniformLocation(current, name), disabled.includes(i) ? 0 : counts[i]));
-    for (let i = 0; i < 3; i++) gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.finish();
-    const times = [];
-    const pixel = new Uint8Array(4);
-    for (let i = 0; i < 7; i++) {
-      const start = performance.now();
-      const query = timer ? gl.createQuery() : null;
-      if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (query) {
-        gl.endQuery(timer.TIME_ELAPSED_EXT);
-        gl.flush();
+  const samples = [];
+  if (!window.__replayFrame) throw new Error("No captured GPU frame");
+  for (let i = 0; i < 3; i++) window.__replayFrame();
+  for (let i = 0; i < 7; i++) {
+    const start = performance.now();
+    const query = timer ? gl.createQuery() : null;
+    if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+    window.__replayFrame();
+    if (query) gl.endQuery(timer.TIME_ELAPSED_EXT);
+    else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    const cpuMs = performance.now() - start;
+    gl.flush();
+    if (query) {
+      try {
         const deadline = performance.now() + 10000;
         while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
           if (performance.now() > deadline) throw new Error("GPU timing query timed out");
           await new Promise(resolve => setTimeout(resolve, 10));
         }
-        const valid = !gl.getParameter(timer.GPU_DISJOINT_EXT);
-        const elapsed = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
-        gl.deleteQuery(query);
-        if (!valid) throw new Error("GPU timing was interrupted");
-        times.push(elapsed);
-      } else {
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-        times.push(performance.now() - start);
-      }
-    }
-    times.sort((a, b) => a - b);
-    samples[name] = times[3];
+        if (gl.getParameter(timer.GPU_DISJOINT_EXT)) throw new Error("GPU timing was interrupted");
+        samples.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+      } finally { gl.deleteQuery(query); }
+    } else samples.push(cpuMs);
+  }
+  const debug = gl.getExtension("WEBGL_debug_renderer_info");
+  return {
+    viewport: [world.width, world.height], milliseconds: { frame: samples.sort((a, b) => a - b)[3] },
+    renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    gpuTimer: !!timer, glError: gl.getError(),
   };
+}
+
+// Exercise the production actor vertex/fragment programs, including real depth testing.
+export function actorRenderProbe() {
+  const gl = document.querySelector("#world").getContext("webgl2"), program = window.__actorProgram;
+  const saved = {
+    program: gl.getParameter(gl.CURRENT_PROGRAM), viewport: gl.getParameter(gl.VIEWPORT),
+    fbo: gl.getParameter(gl.FRAMEBUFFER_BINDING), vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+    activeTexture: gl.getParameter(gl.ACTIVE_TEXTURE), buffer: gl.getParameter(gl.ARRAY_BUFFER_BINDING),
+    renderbuffer: gl.getParameter(gl.RENDERBUFFER_BINDING), clearDepth: gl.getParameter(gl.DEPTH_CLEAR_VALUE),
+    clearColor: gl.getParameter(gl.COLOR_CLEAR_VALUE),
+  };
+  const names = ["u_resolution", "u_eye", "u_look"];
+  const values = names.map(name => gl.getUniform(program, gl.getUniformLocation(program, name)));
+  const texture = gl.createTexture(), fbo = gl.createFramebuffer(), depth = gl.createRenderbuffer();
+  const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+  // Keep the test target off the actor program's stage-video sampler.
+  gl.activeTexture(gl.TEXTURE0 + 7);
+  const previousTexture = gl.getParameter(gl.TEXTURE_BINDING_2D);
   try {
-    gl.viewport(0, 0, 400, 250);
-    await measure("all", []);
-    await measure("withoutPathPeople", [0, 1]);
-    await measure("withoutTrucks", [2]);
-    await measure("withoutBoth", [0, 1, 2]);
-    variant(text => text.replace(/vec2 e=vec2\(1\.,-1\.\)\*\.015;[\s\S]*?n=normalize\(n\);/, `
-      float e=.025;
-      n=normalize(vec3(
-        scene(p+vec3(e,0,0),stageCell((p+vec3(e,0,0)).xz)).x-scene(p-vec3(e,0,0),stageCell((p-vec3(e,0,0)).xz)).x,
-        scene(p+vec3(0,e,0),stageCell((p+vec3(0,e,0)).xz)).x-scene(p-vec3(0,e,0),stageCell((p-vec3(0,e,0)).xz)).x,
-        scene(p+vec3(0,0,e),stageCell((p+vec3(0,0,e)).xz)).x-scene(p-vec3(0,0,e),stageCell((p-vec3(0,0,e)).xz)).x));`));
-    await measure("previousSixSampleNormals", []);
-    variant(text => text.replace("hit=pick(hit,worldPerson(p));", ""));
-    await measure("withoutPathPeopleCode", []);
-    variant(text => text.replace("hit=pick(hit,worldPerson(p));", "").replace("hit=pick(hit,people);", ""));
-    await measure("withoutAnyPeopleCode", []);
-    const debug = gl.getExtension("WEBGL_debug_renderer_info");
-    return {
-      viewport: [400, 250], counts, milliseconds: samples,
-      renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
-      gpuTimer: !!timer,
-      glError: gl.getError(),
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 64, 64);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Actor test framebuffer incomplete");
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(16), gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 2; i++) {
+      gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16);
+      gl.vertexAttribDivisor(i, 1);
+    }
+    gl.useProgram(program); gl.viewport(0, 0, 64, 64);
+    gl.uniform2f(gl.getUniformLocation(program, "u_resolution"), 64, 64);
+    gl.clearColor(0, 0, 0, 0);
+    const draw = (x, z, eyeZ, yaw, clearDepth = 1, phase = 0, mode = 1) => {
+      gl.uniform3f(gl.getUniformLocation(program, "u_eye"), 0, 1, eyeZ);
+      gl.uniform2f(gl.getUniformLocation(program, "u_look"), yaw, 0);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([x, z, 0, 1, .2, mode, phase, 0]));
+      gl.clearDepth(clearDepth); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+      const pixels = new Uint8Array(64 * 64 * 4);
+      gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
     };
+    const alpha = pixels => pixels[(32 * 64 + 32) * 4 + 3];
+    const front = draw(0, 0, 6, 0);
+    const visible = alpha(front) === 255;
+    const occluded = alpha(draw(0, 0, 6, 0, .01)) === 0;
+    const rotated = alpha(draw(6, 0, 0, Math.PI / 2)) === 255;
+    const behind = alpha(draw(-6, 0, 0, Math.PI / 2)) === 0;
+    const insideBounds = alpha(draw(0, 0, .5, 0)) === 255;
+    const planted = draw(0, 0, 6, 0, 1, .25, 3), lifted = draw(0, 0, 6, 0, 1, .75, 3);
+    const animated = planted.some((v, i) => i % 4 === 3 && v !== lifted[i]);
+    draw(0, 0, 6, 0);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([0, 0, 0, 1, .2, 1, 0, 0, 0, -2, 0, 1, .8, 1, 0, 0]));
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 2);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const overlapping = pixel.every((v, i) => v === front[(32 * 64 + 32) * 4 + i]);
+    return { visible, occluded, rotated, behind, insideBounds, animated, overlapping, noGlErrors: gl.getError() === 0 };
   } finally {
     gl.useProgram(program);
-    variants.forEach(p => gl.deleteProgram(p));
-    locations.forEach((location, i) => gl.uniform1i(location, counts[i]));
-    gl.viewport(...viewport);
+    gl.uniform2fv(gl.getUniformLocation(program, names[0]), values[0]);
+    gl.uniform3fv(gl.getUniformLocation(program, names[1]), values[1]);
+    gl.uniform2fv(gl.getUniformLocation(program, names[2]), values[2]);
+    gl.clearDepth(saved.clearDepth); gl.clearColor(...saved.clearColor);
+    gl.bindVertexArray(saved.vao); gl.bindBuffer(gl.ARRAY_BUFFER, saved.buffer);
+    gl.activeTexture(gl.TEXTURE0 + 7); gl.bindTexture(gl.TEXTURE_2D, previousTexture);
+    gl.activeTexture(saved.activeTexture); gl.bindRenderbuffer(gl.RENDERBUFFER, saved.renderbuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, saved.fbo); gl.viewport(...saved.viewport); gl.useProgram(saved.program);
+    gl.deleteFramebuffer(fbo); gl.deleteRenderbuffer(depth); gl.deleteTexture(texture);
+    gl.deleteVertexArray(vao); gl.deleteBuffer(buffer);
   }
 }
 
 // Run inside the browser to check the actual compiled scene geometry.
 export function renderProbe() {
   const gl = document.querySelector("#world").getContext("webgl2");
-  const original = gl.getParameter(gl.CURRENT_PROGRAM);
+  const original = window.__worldProgram || gl.getParameter(gl.CURRENT_PROGRAM);
   const source = gl.getAttachedShaders(original).map(s => gl.getShaderSource(s));
   const fragment = source.find(s => s.includes("vec2 stageShape"));
   const vertex = source.find(s => s.includes("gl_VertexID"));
@@ -131,11 +133,19 @@ void main() {
     int i=int(gl_FragCoord.x);
     float center=u_speaker.x+u_speaker.y;
     bool pass=false;
-    if(i==4) {
-        vec3 p=vec3(.191,1.619,-.026);
-        vec2 expected=pick(personAt(p,u_roamers[0]),personAt(p,u_roamers[1]));
-        vec2 actual=worldPerson(p);
-        pass=expected.x<-.05 && abs(actual.x-expected.x)<.0001 && actual.y==expected.y;
+    if(i==7) {
+        pass=abs(stageExit(vec2(0),vec2(1,0),0.)-10.)<.001 &&
+             abs(stageExit(vec2(12,0),vec2(-1,0),1.)-2.)<.001 &&
+             stageExit(vec2(0),vec2(-1,0),0.)>10000. && stageCell(vec2(12,0)).z==1.;
+    } else if(i==6) {
+        vec2 ground=surfaceInfo(surfaceCode(10.,1.)/255.);
+        vec2 person=surfaceInfo(surfaceCode(10.,12.)/255.);
+        vec2 far=surfaceInfo(surfaceCode(125.,1.)/255.);
+        vec2 skyInfo=surfaceInfo(1.);
+        pass=ground==vec2(10,1) && person==vec2(10,0) && far==vec2(63.5,1) && skyInfo==vec2(63.5,0);
+    } else if(i==5) {
+        pass=distantBlend(0.)==0. && distantBlend(10.)==0. &&
+             abs(distantBlend(12.)-.5)<.001 && distantBlend(14.)==1. && distantBlend(50.)==1.;
     } else if(i==0) {
         vec2 p=stageShape(vec3(4.8,center+u_speaker.y-.04,2.75),0.,0.);
         pass=p.y==6. && abs(p.x)<.01;
@@ -271,11 +281,19 @@ void main() {
         pass=poi.x<0. && poi.y>=13. && poi.y<14. &&
              personShape(point,0.,1.,1.,2).x>.1;
     } else if(i==48) {
-        pass=distance(crowdPosition(1.,0),vec2(-7.47,6.233333))<.001 &&
-             crowdPresent(vec4(0,0,1,4096),0) && crowdPresent(vec4(0,0,1,4096),25) &&
-             !crowdPresent(vec4(0,0,1,4096),1) &&
-             crowdShape(vec3(0,1.2,12.),0.,vec4(1,0,8191,8191)).x>.5 &&
-             crowdShape(vec3(-7.35,1.,6.),0.,vec4(1,0,0,0)).x>100.;
+        pass=true;
+        for(int role=0;role<3;role++) for(int mode=0;mode<4;mode++)
+        for(int k=0;k<4;k++) for(int frame=0;frame<4;frame++) {
+            float seed=float(k)*.25,phase=float(frame)*.25;
+            vec3 joints[11],rhythm;
+            personPose(seed,float(mode),phase,role,joints,rhythm);
+            vec3 extent=actorExtent(vec4(seed,float(mode),phase,float(role)));
+            float height=2.*extent.y-.1;
+            for(int j=0;j<11;j++)
+                pass=pass && length(joints[j].xz)+.1<extent.x && joints[j].y-.1>=-.1 && joints[j].y+.1<height;
+            pass=pass && joints[2].y+.5<height;
+            if(role==0 && fract(seed*17.)<.22) pass=pass && height>3.3;
+        }
     } else if(i==49) {
         float seed=.2, sway=.07*sin(seed*19.), idle=sin(seed*13.);
         vec3 chest=vec3(sway*1.5,.88+.43+.012*sin(seed*7.),-.03+.018*idle);
@@ -301,14 +319,6 @@ void main() {
              all(lessThanEqual(max(top,max(bottom,accent)),vec3(1)));
         if(kind==1 || kind==4 || kind==5) pass=pass && max(max(top.r,top.g),top.b)<.6;
         if(kind==2 || kind==3 || kind==7) pass=pass && distance(top,bottom)>.1;
-    } else if(i==60) {
-        vec3 foot=footPosition(1.,3.,0.,0.);
-        vec2 shoe=worldPerson(foot-vec3(0,0,.15));
-        pass=shoe.x<0. && shoe.y==14. && worldPerson(vec3(15.,1.,0)).x>1.;
-    } else if(i==61) {
-        vec3 foot=footPosition(1.,0.,0.,0.);
-        vec2 shoe=worldPerson(vec3(30,0,0)+foot-vec3(0,0,.15));
-        pass=shoe.x<0. && shoe.y==14. && worldPerson(vec3(30,3.,3.)).x>1.;
     } else if(i==62) {
         vec2 body=truckShape(vec3(0,1.05,-.15));
         vec2 sign=truckShape(vec3(0,2.55,0));
@@ -341,15 +351,16 @@ void main() {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
   gl.bindVertexArray(quad); gl.viewport(0, 0, 64, 1); gl.disable(gl.BLEND); gl.useProgram(program);
   gl.uniform4fv(gl.getUniformLocation(program, "u_speaker"), geometry);
+  gl.uniform1i(gl.getUniformLocation(program, "u_stageCount"), 2);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_stages[0]"), [0, 0, 0, 1]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_stages[1]"), [20, 0, 0, 1]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_stageBasis[0]"), [1, 0, 0, 0]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_stageBasis[1]"), [1, 0, 0, 0]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_colors[0]"), [1, 0, 0, 1]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_secondary[0]"), [.91, .33, 0, 0]);
-  gl.uniform1i(gl.getUniformLocation(program, "u_roamerCount"), 2);
-  gl.uniform4fv(gl.getUniformLocation(program, "u_roamers[0]"), [0, 0, 0, 3]);
-  gl.uniform4fv(gl.getUniformLocation(program, "u_roamers[1]"), [.6, .15, 0, 2.5]);
-  gl.uniform1i(gl.getUniformLocation(program, "u_gatherCount"), 1);
-  gl.uniform4fv(gl.getUniformLocation(program, "u_gathers[0]"), [30, 0, 0, 0]);
   gl.uniform1i(gl.getUniformLocation(program, "u_truckCount"), 1);
   gl.uniform4fv(gl.getUniformLocation(program, "u_trucks[0]"), [0, 0, 0, 0]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_truckBasis[0]"), [1, 0, 0, 0]);
   const draw = (time, videoStage) => {
     gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
     gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
@@ -372,14 +383,14 @@ void main() {
     doofstick: start[45 * 4] === 255,
     dragonStaff: start[46 * 4] === 255,
     poi: start[47 * 4] === 255,
-    crowdLayout: start[48 * 4] === 255,
+    actorBounds: start[48 * 4] === 255,
     noHandOrbs: start[49 * 4] === 255,
     dancingFeet: start[50 * 4] === 255,
     walkingFeet: start[51 * 4] === 255,
     outfits: Array.from({length:8},(_,i)=>start[(52+i)*4]===255),
-    roamer: start[60 * 4] === 255,
-    overlappingPeople: start[4 * 4] === 255,
-    gather: start[61 * 4] === 255,
+    nearDetailRange: start[5 * 4] === 255,
+    surfaceDepth: start[6 * 4] === 255,
+    stageCellExit: start[7 * 4] === 255,
     truck: start[62 * 4] === 255,
     truckDetail: start[63 * 4] === 255,
     cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),

@@ -1,0 +1,60 @@
+namespace bush
+
+test "actor instances preserve crowd placement, roles and always-on song phase" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One","crowd":"dancing"}]}"#)
+    s.crowd_time = 2.0; s.reduced = true
+    let actors = actor_instances(s)
+    let index = 0u64
+    for person in 0..CROWD_SIZE {
+        if !crowd_present(s.crowds[0u64], person) { continue }
+        let expected = crowd_world(s.stages[0u64], crowd_position(0u64, person))
+        assert distance(actors[index].pos, expected) < 0.0001
+        assert actors[index].mode == 2.0 && actors[index].phase == 4.0
+        assert actors[index].scale == s.stages[0u64].scale
+        assert actors[index].role == (if person < 24u64 { 0u64 } else { person - 23u64 })
+        index += 1u64
+    }
+    assert index > 0u64 && index == actors.len()
+    s.pos = Point { x: 10000.0, z: 10000.0 }
+    assert actor_instances(s).is_empty()
+}
+
+test "actor buffers are reused and rebuilt with the GPU context" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
+    let g = web.GpuBuf.new()
+    draw_people(mut s, mut g, true)
+    assert s.actor_capacity == actor_instances(s).len() * 32u64
+    let capacity = s.actor_capacity
+    draw_people(mut s, mut g, false)
+    assert s.actor_capacity == capacity
+    draw_people(mut s, mut g, true)
+    assert s.actor_capacity == capacity
+}
+
+test "travellers and conversation groups keep their world poses and animation clocks" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"},{"title":"Two"},{"title":"Three"},{"title":"Four"},{"title":"Five"},{"title":"Six"}]}"#)
+    let roamer = s.roamers[0u64]
+    s.crowd_time = roamer_wait(roamer) - roamer.seed * 8.0 + 2.0
+    let pose = roamer_pose(roamer, s.crowd_time)
+    assert pose.walking
+    s.pos = pose.pos
+    let walking = false
+    for actor in actor_instances(s) {
+        if actor.seed == roamer.seed && actor.mode == 3.0 {
+            walking = true
+            assert distance(actor.pos, pose.pos) < 0.0001
+            assert actor.phase == s.crowd_time && actor.yaw == pose.yaw
+        }
+    }
+    assert walking
+    let gather = s.gathers[0u64]
+    s.pos = gather.pos
+    let talking = false
+    for actor in actor_instances(s) {
+        if actor.seed == gather.seed && distance(actor.pos, gather.pos) < 0.0001 {
+            talking = true
+            assert actor.mode == gather.mode && actor.phase == s.crowd_time * 2.0
+        }
+    }
+    assert talking
+}

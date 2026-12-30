@@ -16,7 +16,7 @@ pub fn step_render_scale(mut s: State, dt_ms: f32) {
     } else if s.fps > 55.0 {
         s.render_scale *= 1.03
     }
-    s.render_scale = std.f32.max(0.45, std.f32.min(1.0, s.render_scale))
+    s.render_scale = std.f32.max(0.3, std.f32.min(1.0, s.render_scale))
 }
 
 pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
@@ -24,17 +24,53 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     s.near_truck = nearest_truck(s.pos, s.trucks)
     let g = web.GpuBuf.new()
     let pixels = if s.low_quality { 260000.0 } else { 650000.0 }
-    let scale = std.f32.min(1.0, std.f32.sqrt(pixels / (s.width * s.height))) * s.render_scale
-    g.resize(s.width, s.height, scale)
+    let near_scale = std.f32.min(1.0, std.f32.sqrt(pixels / (s.width * s.height)))
+    let scale = near_scale * s.render_scale
+    let near_width = std.f32.max(1.0, std.f32.round(s.width * near_scale)).to_u32()
+    let near_height = std.f32.max(1.0, std.f32.round(s.height * near_scale)).to_u32()
+    let far_width = std.f32.max(1.0, std.f32.round(s.width * scale)).to_u32()
+    let far_height = std.f32.max(1.0, std.f32.round(s.height * scale)).to_u32()
+    g.resize(s.width, s.height, near_scale)
     let fresh = !s.ready
-    if fresh { g.create_frag_program(1u32, shader()); s.ready = true }
-    g.use_program(1u32)
+    if fresh {
+        g.create_frag_program(1u32, shader(false))
+        g.create_frag_program(2u32, shader(true))
+        g.create_program(3u32, actor_vertex(), actor_shader())
+        s.ready = true
+    }
+    if fresh || far_width != s.far_width || far_height != s.far_height {
+        g.create_texture_rgba(3u32, far_width, far_height, [], true, false)
+        g.create_fbo(1u32, 3u32)
+        s.far_width = far_width; s.far_height = far_height
+    }
+    for near in [false, true] {
+        g.use_program(if near { 2u32 } else { 1u32 })
+        upload_scene(mut s, mut g, fresh && !near)
+        if near {
+            g.bind_fbo(0u32)
+            g.viewport(0u32, 0u32, near_width, near_height)
+            g.clear_color(0.0, 0.0, 0.0, 1.0)
+            g.bind_texture(2u32, 3u32, "u_far")
+        } else {
+            // Never sample the texture currently attached to the framebuffer.
+            g.bind_texture(2u32, 2u32, "u_far")
+            g.bind_fbo(1u32)
+            g.viewport(0u32, 0u32, far_width, far_height)
+        }
+        g.draw_fullscreen()
+    }
+    g.use_program(3u32)
+    upload_scene(mut s, mut g, false)
+    draw_people(mut s, mut g, fresh)
+    cmds.gpu_owned("#world", g.to_vec())
+}
+
+pub fn upload_scene(mut s: State, mut g: web.GpuBuf, fresh: bool) {
     g.uniform_2f("u_resolution", s.width, s.height)
     g.uniform_3f("u_eye", s.pos.x, EYE_HEIGHT + s.jump_height, s.pos.z)
     g.uniform_2f("u_look", s.yaw, s.pitch)
     g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
     g.uniform_1f("u_cloudTime", s.cloud_time)
-    g.uniform_1f("u_crowdTime", s.crowd_time)
     // A uniform keeps the driver from inlining four copies of the scene shader.
     g.uniform_1i("u_normalSamples", 4)
     g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
@@ -50,15 +86,16 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     visible.sort_by { a, b => distance(s.pos, s.stages[a].center).cmp(distance(s.pos, s.stages[b].center)) }
     let count = std.num.min(visible.len(), 25u64)
     let poses: Vec<f32> = []
+    let bases: Vec<f32> = []
     let levels: Vec<f32> = []
     let secondary: Vec<f32> = []
     let colors: Vec<f32> = []
     let rhythm: Vec<f32> = []
-    let crowds: Vec<f32> = []
     for slot in 0..count {
         let i = visible[slot]
         let stage = s.stages[i]
         poses.push(stage.center.x); poses.push(stage.center.z); poses.push(stage.yaw); poses.push(stage.scale)
+        for value in [std.f32.cos(stage.yaw), std.f32.sin(stage.yaw), 0.0, 0.0] { bases.push(value) }
         levels.push(i.to_f32())
         for band in 0..3u64 { levels.push(s.meters[i * 3u64 + band]) }
         let cue = song_cue(s.album.songs[i], s.clocks[i])
@@ -78,54 +115,27 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         let motion = if gentle_lights(s) { 0.0 } else { 1.0 }
         rhythm.push(cue.pulse * motion); rhythm.push(cue.side * motion)
         rhythm.push(cue.sweep * motion); rhythm.push(cue.energy)
-        crowds.push(cue.crowd)
-        crowds.push(crowd_phase(s, s.album.songs[i]))
-        crowds.push(s.crowds[i].mask0.to_f32()); crowds.push(s.crowds[i].mask1.to_f32())
     }
     g.uniform_1i("u_stageCount", count.to_i32())
     if count > 0u64 {
         g.uniform_4fv("u_stages[0]", poses)
+        g.uniform_4fv("u_stageBasis[0]", bases)
         g.uniform_4fv("u_music[0]", levels)
         g.uniform_4fv("u_secondary[0]", secondary)
         g.uniform_4fv("u_colors[0]", colors)
         g.uniform_4fv("u_rhythm[0]", rhythm)
-        g.uniform_4fv("u_crowds[0]", crowds)
     }
-    let walkers: Vec<RoamerPose> = []
-    for roamer in s.roamers {
-        let pose = roamer_pose(roamer, s.crowd_time)
-        if distance(pose.pos, s.pos) < 55.0 { walkers.push(pose) }
-    }
-    walkers.sort_by { a, b => distance(a.pos, s.pos).cmp(distance(b.pos, s.pos)) }
-    // shortcut: draw the nearest eight walkers; increase after phone profiling.
-    let walker_count = std.num.min(walkers.len(), 8u64)
-    let walking: Vec<f32> = []
-    for i in 0..walker_count {
-        let pose = walkers[i]
-        let mode = if pose.walking { 3.0 } else { song_cue(s.album.songs[pose.stage], s.clocks[pose.stage]).crowd }
-        walking.push(pose.pos.x); walking.push(pose.pos.z); walking.push(pose.yaw); walking.push(mode + pose.seed)
-    }
-    g.uniform_1i("u_roamerCount", walker_count.to_i32())
-    if walker_count > 0u64 { g.uniform_4fv("u_roamers[0]", walking) }
-    let gathers: Vec<Gatherer> = []
-    for gather in s.gathers {
-        if distance(gather.pos, s.pos) < 45.0 { gathers.push(gather) }
-    }
-    gathers.sort_by { a, b => distance(a.pos, s.pos).cmp(distance(b.pos, s.pos)) }
-    let gather_count = std.num.min(gathers.len(), 6u64)
-    let gathering: Vec<f32> = []
-    for i in 0..gather_count {
-        let gather = gathers[i]
-        gathering.push(gather.pos.x); gathering.push(gather.pos.z); gathering.push(gather.yaw); gathering.push(gather.mode + gather.seed)
-    }
-    g.uniform_1i("u_gatherCount", gather_count.to_i32())
-    if gather_count > 0u64 { g.uniform_4fv("u_gathers[0]", gathering) }
     let truck_data: Vec<f32> = []
+    let truck_bases: Vec<f32> = []
     for truck in s.trucks {
         truck_data.push(truck.pos.x); truck_data.push(truck.pos.z); truck_data.push(truck.yaw); truck_data.push(truck.kind.to_f32())
+        for value in [std.f32.cos(truck.yaw), std.f32.sin(truck.yaw), 0.0, 0.0] { truck_bases.push(value) }
     }
     g.uniform_1i("u_truckCount", s.trucks.len().to_i32())
-    if !s.trucks.is_empty() { g.uniform_4fv("u_trucks[0]", truck_data) }
+    if !s.trucks.is_empty() {
+        g.uniform_4fv("u_trucks[0]", truck_data)
+        g.uniform_4fv("u_truckBasis[0]", truck_bases)
+    }
     let paths: Vec<f32> = []
     for path in s.paths {
         if trail_distance(s.pos, path) < 145.0 && paths.len() < 200u64 {
@@ -158,35 +168,33 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_2f("u_treeOrigin", tx, tz)
     g.create_texture_rgba(2u32, 0u32, 0u32, [], true, false)
     g.bind_texture(1u32, 2u32, "u_video")
-    g.draw_fullscreen()
-    cmds.gpu_owned("#world", g.to_vec())
 }
 
-pub fn shader() -> str {
-    r#"#version 300 es
-precision highp float;
+pub fn shader_library() -> str {
+    let pose = person_pose_glsl()
+    let header = r#"precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
-uniform float u_time, u_cloudTime, u_crowdTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
-uniform sampler2D u_video;
+uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
+uniform sampler2D u_video, u_far;
 uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount, u_normalSamples;
+const int u_nearPass=NEAR_PASS;
 uniform vec4 u_music[25], u_stages[25], u_paths[50];
+uniform vec4 u_stageBasis[25];
 uniform vec4 u_colors[25], u_secondary[25], u_rhythm[25];
-uniform vec4 u_crowds[25];
-uniform int u_roamerCount;
-uniform vec4 u_roamers[8];
-uniform int u_gatherCount;
-uniform vec4 u_gathers[6];
 uniform int u_truckCount;
 uniform vec4 u_trucks[4];
+uniform vec4 u_truckBasis[4];
 uniform sampler2D u_trees;
 uniform vec2 u_treeOrigin;
-
-const float PI = 3.14159265;
-const vec3 fogColor = vec3(.035,.075,.088);
+#ifdef ACTOR_PASS
+flat in vec3 v_joints[11],v_beatBasis;
+#endif
+"#
+    let functions = r#"const vec3 fogColor = vec3(.035,.075,.088);
 float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p) {
     vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -214,6 +222,19 @@ vec3 stageCell(vec2 p) {
     }
     return nearest;
 }
+float stageExit(vec2 origin,vec2 ray,float slot) {
+    if(slot<0.) return 1e6;
+    vec2 center=u_stages[int(slot)].xy,relative=origin-center;
+    float limit=1e6;
+    for(int i=0;i<25;i++) {
+        if(i>=u_stageCount) break;
+        if(i==int(slot)) continue;
+        vec2 delta=u_stages[i].xy-center;
+        float toward=dot(ray,delta);
+        if(toward>1e-6) limit=min(limit,(dot(delta,delta)-2.*dot(relative,delta))/(2.*toward));
+    }
+    return max(limit,.001);
+}
 vec3 music(float slot) {
     if(slot<0.) return vec3(0);
     vec4 rhythm=u_rhythm[int(slot)];
@@ -231,7 +252,8 @@ vec3 lightColor(float slot,float shift) {
 vec3 stageLocal(vec3 p,float slot) {
     vec4 stage=u_stages[int(slot)];
     vec2 d=p.xz-stage.xy;
-    float c=cos(stage.z),s=sin(stage.z);
+    vec2 basis=u_stageBasis[int(slot)].xy;
+    float c=basis.x,s=basis.y;
     vec2 q=mat2(c,-s,s,c)*d;
     return vec3(q.x,p.y,q.y)/stage.w;
 }
@@ -360,22 +382,14 @@ vec3 speakerLocal(vec3 a) {
     return vec3(abs(a.x)-4.8,a.y-u_speaker.x-u_speaker.y,a.z-2.1);
 }
 
-vec2 crowdPosition(float stage,int person) {
-    if(person>=24) return vec2(person==24?-9.7:9.7,5.2);
-    float col=float(person%6), row=float(person/6);
-    return vec2((col<3.?col-3.:col-2.)*2.45,6.+row*2.8)+
-        (vec2(mod(float(person)*7.+stage*3.,11.)/10.,mod(float(person)*13.+stage*5.,7.)/6.)-.5)*vec2(.6,.7);
-}
-bool crowdPresent(vec4 crowd,int person) {
-    int mask=int(person<13?crowd.z:crowd.w);
-    return (mask & (1 << (person%13)))!=0;
-}
 // Onesie, bush camper, print shirt, flares, black layers, poncho, shorts, cape.
 int outfitKind(float seed) { return min(int(seed*8.),7); }
 vec3 outfitColor(float seed,int part,vec3 p) {
     int kind=outfitKind(seed);
     float v=fract(seed*8.);
-    float print=step(.25,sin(p.y*28.+p.x*11.)*cos(p.z*19.));
+    float pattern=sin(p.y*28.+p.x*11.)*cos(p.z*19.);
+    float edge=max(fwidth(pattern),.001);
+    float print=smoothstep(.25-edge,.25+edge,pattern);
     if(kind==0) return mix(palette(seed*12.),palette(seed*12.+2.7),print*.85);
     if(kind==1) return part==0?mix(vec3(.19,.25,.13),vec3(.55,.38,.16),v):
         part==1?vec3(.34,.28,.17):vec3(.16,.12,.075);
@@ -389,27 +403,15 @@ vec3 outfitColor(float seed,int part,vec3 p) {
     if(kind==6) return part==1?mix(vec3(.15,.26,.30),vec3(.40,.35,.17),v):vec3(.46,.18,.10);
     return part==2?palette(v*8.+p.x*2.+p.y*.7):part==1?vec3(.38,.12,.40):vec3(.055,.04,.09);
 }
-vec3 footPosition(float side,float mode,float phase,float seed) {
-    if(mode<.5) return vec3(-side*.18,.09,-.55);
-    if(mode<1.5) return vec3(side*.19,.10,-.12);
-    if(mode>2.5) {
-        float f=fract(phase+seed+(side<0.?.5:0.));
-        float z=f<.5?-.3+1.2*f:.3-1.2*(f-.5);
-        return vec3(side*.18,.10+.22*max(0.,sin((f-.5)*2.*PI)),z-.08);
-    }
-    float step=sin(phase*2.*PI+seed*19.+(side<0.?PI:0.));
-    return vec3(side*(.22+.10*cos(phase*PI+seed*7.)),.10+.22*max(0.,step),-.12+.24*step);
-}
 vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
     if(role>0) mode=1.;
     int outfit=outfitKind(seed);
-    float beat=phase*2.*PI, wave=mode>2.5?cos(beat+seed*2.*PI):sin(beat+seed*19.);
-    float idle=sin(beat*.23+seed*13.);
-    float sway=mode<.5?.045*idle:(mode<1.5?.07:.16)*wave;
-    float bounce=mode>2.5?.035*abs(sin(beat)):mode>1.5?.09*(1.+sin(beat*2.+seed*11.)):0.;
-    vec3 hip=vec3(sway,mode<.5?.34:.88+bounce,0);
-    vec3 chest=hip+vec3(sway*.5,.43+.012*sin(beat*.19+seed*7.),-.03+.018*idle);
-    vec3 head=chest+vec3(.018*cos(beat*.13+seed*13.),.32+.012*idle,-.01);
+#ifndef ACTOR_PASS
+    vec3 v_joints[11],v_beatBasis;
+    personPose(seed,mode,phase,role,v_joints,v_beatBasis);
+#endif
+    float beat=v_beatBasis.x;
+    vec3 hip=v_joints[0],chest=v_joints[1],head=v_joints[2];
     float cloth=11.+seed*.8, skin=12.+seed*.8, glow=13.+seed*.8, pants=15.+seed*.8, accent=16.+seed*.8;
     vec2 hit=vec2(capsule(p,hip,chest,.205),outfit==3 || outfit==6 || outfit==7?skin:cloth);
     if(outfit==3 || outfit==7)
@@ -431,8 +433,8 @@ vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
     hit=pick(hit,vec2(ellipsoid(p-head,vec3(.17,.205,.165)),skin));
     for(int side=-1;side<=1;side+=2) {
         float s=float(side);
-        vec3 foot=footPosition(s,mode,phase,seed);
-        vec3 knee=mode<.5?vec3(s*.37,.15,-.33):mix(hip+vec3(s*.14,0,0),foot,.5)+vec3(0,.02,-.14);
+        int joint=side<0?0:1;
+        vec3 foot=v_joints[3+joint],knee=v_joints[5+joint];
         float leg=outfit==4?.095:outfit==2 || outfit==5?.155:.12;
         hit=pick(hit,vec2(capsule(p,hip+vec3(s*.11,0,0),knee,leg),pants));
         hit=pick(hit,vec2(capsule(p,knee,foot,leg+(outfit==3?.055:0.)),outfit==1 || outfit==6?skin:pants));
@@ -440,22 +442,7 @@ vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
         if(outfit==4 || outfit==7)
             hit=pick(hit,vec2(capsule(p,foot,foot+vec3(0,.28,0),.13),14.));
         vec3 shoulder=chest+vec3(s*.22,-.03,0);
-        vec3 elbow=mode<.5?vec3(s*.39,.54,-.26):chest+vec3(s*.36,-.22,-.04);
-        vec3 hand=mode<.5?knee+vec3(0,.09,-.02):chest+vec3(s*.42,-.1,-.25);
-        if(mode<.5) {
-            elbow+=vec3(0,.02*idle,0);
-            hand+=vec3(s*.015*idle,.025*idle,0);
-        }
-        if(mode>1.5 && mode<2.5) {
-            elbow=chest+vec3(s*(.35+.08*wave),.1,-.02);
-            hand=chest+vec3(s*(.4+.12*wave),.35+.18*sin(beat+s+seed*9.),-.15);
-        }
-        if(mode>2.5) {
-            elbow=chest+vec3(s*.31,-.19,s*.14*wave);
-            hand=chest+vec3(s*.32,-.40,s*.28*wave);
-        }
-        if(role>0) hand=vec3(s*.55,1.22,-.18);
-        if(role==0 && s>0. && fract(seed*17.)<.22) hand=vec3(.55,1.12,.1);
+        vec3 elbow=v_joints[7+joint],hand=v_joints[9+joint];
         hit=pick(hit,vec2(capsule(p,shoulder,elbow,.085),outfit==3 || outfit==6 || outfit==7?skin:cloth));
         hit=pick(hit,vec2(capsule(p,elbow,hand,.065),skin));
         hit=pick(hit,vec2(length(p-hand)-.085,skin));
@@ -515,67 +502,6 @@ vec2 personShape(vec3 p,float seed,float mode,float phase,int role) {
     }
     return hit;
 }
-vec2 crowdShape(vec3 a,float stage,vec4 crowd) {
-    int col=int(floor(a.x/2.45+.5)), row=int(floor((a.z-6.)/2.8+.5));
-    float nearest=1e9;
-    int person=-1;
-    vec2 center=vec2(0);
-    for(int dx=-1;dx<=1;dx++) for(int dz=-1;dz<=1;dz++) {
-        int x=col+dx, z=row+dz;
-        if(x==0 || x< -3 || x>3 || z<0 || z>3) continue;
-        int id=z*6+(x<0?x+3:x+2);
-        if(!crowdPresent(crowd,id)) continue;
-        vec2 pos=crowdPosition(stage,id);
-        float d=dot(a.xz-pos,a.xz-pos);
-        if(d<nearest) { nearest=d; person=id; center=pos; }
-    }
-    for(int id=24;id<26;id++) {
-        if(!crowdPresent(crowd,id)) continue;
-        vec2 pos=crowdPosition(stage,id);
-        float d=dot(a.xz-pos,a.xz-pos);
-        if(d<nearest) { nearest=d; person=id; center=pos; }
-    }
-    if(person<0) return vec2(10000,11);
-    vec3 p=a-vec3(center.x,0,center.y);
-    if(length(p.xz)>1.7 || p.y>3.7) return vec2(max(length(p.xz)-1.4,p.y-3.4),11);
-    vec2 facing=normalize(vec2(center.y,-center.x));
-    p.xz=mat2(facing.x,-facing.y,facing.y,facing.x)*p.xz;
-    float seed=hash(vec2(stage+73.,float(person)+29.));
-    return personShape(p,seed,crowd.x,crowd.y,person<24?0:person-23);
-}
-vec2 personAt(vec3 p, vec4 r) {
-    vec3 q=p-vec3(r.x,0,r.y);
-    if(length(q.xz)>1.7 || q.y>3.7) return vec2(max(length(q.xz)-1.4,q.y-3.4),11);
-    float c=cos(r.z),s=sin(r.z),mode=floor(r.w),seed=fract(r.w);
-    q.xz=mat2(c,-s,s,c)*q.xz;
-    return personShape(q,seed,mode,u_crowdTime*(mode>2.5?1.:2.),0);
-}
-vec4 worldActor(int i) {
-    return i<u_roamerCount?u_roamers[i]:u_gathers[i-u_roamerCount];
-}
-float personBounds(vec3 p,vec4 r) {
-    vec3 q=abs(p-vec3(r.x,1.7,r.y))-vec3(1.1,1.8,1.1);
-    return max(max(q.x,q.y),q.z);
-}
-vec2 worldPerson(vec3 p) {
-    int count=u_roamerCount+u_gatherCount,closest=-1;
-    float bound=10000.;
-    for(int i=0;i<14;i++) {
-        if(i>=count) break;
-        float d=personBounds(p,worldActor(i));
-        if(d<bound) { bound=d; closest=i; }
-    }
-    if(closest<0 || bound>.6) return vec2(bound,11);
-    // Evaluate one detailed body first; only overlapping bounds need another.
-    vec2 best=personAt(p,worldActor(closest));
-    for(int i=0;i<14;i++) {
-        if(i>=count) break;
-        if(i!=closest && personBounds(p,worldActor(i))<best.x)
-            best=pick(best,personAt(p,worldActor(i)));
-    }
-    return best;
-}
-
 vec3 truckPaint(float kind,vec3 p) {
     float v=fract(kind*7.13);
     if(kind<.5) return mix(vec3(.82,.52,.18),vec3(.58,.28,.07),v);
@@ -606,7 +532,7 @@ vec2 truckShape(vec3 p) {
         if(i>=u_truckCount) break;
         vec4 t=u_trucks[i];
         vec3 d=p-vec3(t.x,0,t.y);
-        float c=cos(t.z),s=sin(t.z);
+        float c=u_truckBasis[i].x,s=u_truckBasis[i].y;
         vec3 a=vec3(c*d.x+s*d.z,d.y,-s*d.x+c*d.z);
         float bound=box(a-vec3(0,1.5,.2),vec3(2.8,1.6,1.5));
         if(bound>=best.x) continue;
@@ -714,22 +640,12 @@ vec2 scene(vec3 p,vec3 c) {
         shape.x*=u_stages[int(c.z)].w;
         hit=pick(hit,shape);
     }
-    // shortcut: crowd geometry is local to 55 m; extend after profiling on phones.
-    if(c.z>=0. && p.y<4.5 && distance(p.xz,u_eye.xz)<55.) {
-        vec3 a=stageLocal(p,c.z);
-        if(abs(a.x)<13. && a.z>3. && a.z<17.) {
-            vec2 people=crowdShape(a,stageId(c.z),u_crowds[int(c.z)]);
-            people.x*=u_stages[int(c.z)].w;
-            hit=pick(hit,people);
-        }
-    }
-    if(u_roamerCount>0 || u_gatherCount>0)
-        if(p.y<3.7 && distance(p.xz,u_eye.xz)<55.)
-            hit=pick(hit,worldPerson(p));
     if(u_truckCount>0 && p.y<4.0 && distance(p.xz,u_eye.xz)<60.)
         hit=pick(hit,truckShape(p));
-    vec4 path=trailAt(p.xz);
-    if(path.w>=0. && abs(path.y)<3.5 && path.x>=0. && path.x<=path.z) {
+    // The 3 m step cap cannot reach trail lights from above 8.8 m.
+    if(p.y<8.8) {
+      vec4 path=trailAt(p.xz);
+      if(path.w>=0. && abs(path.y)<3.5 && path.x>=0. && path.x<=path.z) {
         float span=13.+hash(vec2(path.w,17.))*5.;
         float along=mod(path.x,span)-span*.5;
         float side=path.y-2.4-.2*sin(path.x*.17+path.w);
@@ -737,6 +653,7 @@ vec2 scene(vec3 p,vec3 c) {
         hit=pick(hit,vec2(length(vec2(y,side))-.012,4.));
         hit=pick(hit,vec2(length(vec3(mod(path.x+1.1,2.2)-1.1,y,side))-.075,8.));
         hit=pick(hit,vec2(capsule(vec3(along-span*.5+.2,p.y,side),vec3(0),vec3(0,4.6,0),.055),4.));
+      }
     }
     return hit;
 }
@@ -889,7 +806,53 @@ vec3 atmosphere(vec3 a,float slot) {
     return glow;
 }
 
-void main() {
+float distantBlend(float metres) { return smoothstep(10.,14.,metres); }
+float surfaceCode(float metres,float material) {
+    return floor(min(metres,63.5)*2.)+(material<1.5?0.:128.);
+}
+vec2 surfaceInfo(float alpha) {
+    float code=floor(alpha*255.+.5);
+    return vec2(mod(code,128.)*.5,code<128.?1.:0.);
+}
+vec3 distantColor(vec2 uv) {
+    vec2 offset=.5/vec2(textureSize(u_far,0));
+    return .25*(texture(u_far,uv+offset).rgb+texture(u_far,uv-offset).rgb+
+        texture(u_far,uv+vec2(offset.x,-offset.y)).rgb+texture(u_far,uv+vec2(-offset.x,offset.y)).rgb);
+}"#
+    "$header\n$pose\n$functions"
+}
+
+pub fn shader(near: bool) -> str {
+    let pass = if near { "1" } else { "0" }
+    let body = shader_library()
+    let main = r#"void main() {
+    gl_FragDepth=1.;
+    vec4 distant=vec4(0);
+    float start=.03;
+    float stop=125.;
+    bool groundOnly=false;
+    if(u_nearPass==1) {
+        distant=texture(u_far,v_uv);
+        ivec2 size=textureSize(u_far,0),pixel=ivec2(floor(v_uv*vec2(size)-.5));
+        float nearest=64.,farthest=-1.;
+        groundOnly=true;
+        for(int y=0;y<=1;y++) for(int x=0;x<=1;x++) {
+            vec4 coarse=texelFetch(u_far,clamp(pixel+ivec2(x,y),ivec2(0),size-1),0);
+            vec2 info=surfaceInfo(coarse.a);
+            float depth=info.x;
+            groundOnly=groundOnly && info.y>.5;
+            nearest=min(nearest,depth);
+            if(depth>farthest) { farthest=depth; distant=coarse; }
+        }
+        if(nearest>16.) {
+            gl_FragDepth=farthest>=63.5?1.:(farthest+.5)/125.;
+            fragColor=vec4(distantColor(v_uv),1.); return;
+        }
+        // shortcut: isolated subpixel props can escape coarse depth; use conservative coverage if they disappear.
+        start=max(.03,nearest-.5);
+        stop=min(14.,nearest+1.);
+        if(groundOnly) distant=texture(u_far,v_uv);
+    }
     vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
     vec3 rd=normalize(vec3(uv*.68,-1.));
     float cp=cos(u_look.y),sp=sin(u_look.y);
@@ -897,28 +860,56 @@ void main() {
     float cy=cos(u_look.x),sy=sin(u_look.x);
     rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
     vec3 ro=u_eye;
-    float t=.03, mat=0.;
+    if(groundOnly && rd.y<0.) {
+        float metres=-ro.y/rd.y;
+        vec3 ground=ro+rd*metres;
+        // Lighting varies slowly across bare ground; only its fine grain needs another sample.
+        float grain=(.8+.2*noise(ground.xz*35.))/.9;
+        vec3 col=distantColor(v_uv)*mix(grain,1.,distantBlend(metres));
+        fragColor=vec4(col,1);
+        gl_FragDepth=min(metres/125.,1.);
+        return;
+    }
+    float t=start, mat=0.;
     vec3 p=ro;
-    vec3 cell=vec3(0,0,-1);
+    // Stage uniforms are camera-distance sorted; keep the cell until its Voronoi exit.
+    vec3 cell=u_stageCount>0?vec3(u_stages[0].xy,0):vec3(0,0,-1);
+    float cellEnd=stageExit(ro.xz,rd.xz,cell.z);
     bool found=false;
     vec3 glow=vec3(0);
     for(int i=0;i<100;i++) {
         p=ro+rd*t;
-        cell=stageCell(p.xz);
+        if(t>cellEnd) {
+            cell=stageCell((p+rd*.01).xz);
+            cellEnd=t+stageExit(p.xz,rd.xz,cell.z);
+        }
         vec2 h=scene(p,cell);
-        float eps=.008+t*.0004;
+        float eps=u_nearPass==1?.0005+t*.00004:.008+t*.0004;
         if(h.x<eps) { mat=h.y; found=true; break; }
-        if(cell.z>=0.) {
+        if(u_nearPass==0 && cell.z>=0.) {
             if(length(p.xz-u_stages[int(cell.z)].xy)<55.0*u_stages[int(cell.z)].w)
                 glow+=atmosphere(stageLocal(p,cell.z),cell.z)*min(h.x,2.5);
         }
-        t+=clamp(h.x*.8,.016,3.0);
-        if(t>125.) break;
+        t+=clamp(h.x*.8,u_nearPass==1?.001:.016,3.0);
+        if(t>stop) break;
+    }
+    // Refined hit positions give screen-resolution normals without four more scene marches.
+    vec3 screenNormal=vec3(0,1,0);
+    if(u_nearPass==1) {
+        screenNormal=cross(dFdx(p),dFdy(p));
+        screenNormal=dot(screenNormal,screenNormal)>1e-12?normalize(screenNormal):-rd;
+        if(dot(screenNormal,rd)>0.) screenNormal=-screenNormal;
+    }
+    if(u_nearPass==1 && !found) {
+        float depth=surfaceInfo(distant.a).x;
+        gl_FragDepth=depth>=63.5?1.:(depth+.5)/125.;
+        fragColor=vec4(distant.rgb,1.); return;
     }
     vec3 col;
     if(found) {
         vec3 n;
         if(mat<1.5) n=vec3(0.,1.,0.);
+        else if(u_nearPass==1) n=screenNormal;
         else {
             // Stage geometry is contained well inside its cell, including normal samples.
             vec2 e=vec2(1.,-1.)*.015;
@@ -947,6 +938,9 @@ void main() {
     col=1.-exp(-col*1.3);
     col=pow(max(col,vec3(0)),vec3(.78));
     col*=1.-.22*dot(v_uv-.5,v_uv-.5);
-    fragColor=vec4(col,1.);
+    if(u_nearPass==1) col=mix(col,distantColor(v_uv),distantBlend(t));
+    fragColor=vec4(col,u_nearPass==1?1.:found?surfaceCode(t,mat)/255.:1.);
+    gl_FragDepth=found?min(t/125.,1.):1.;
 }"#
+    "#version 300 es\n#define NEAR_PASS $pass\n$body\n$main"
 }
