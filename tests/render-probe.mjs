@@ -184,8 +184,17 @@ export function skyRenderProbe() {
     const coarse = draw(4), fine = draw(128), clouds = draw(4, undefined, 180);
     const solid = draw(4, [30, 60, 90, 254]);
     const glow = draw(4, [30, 0, 0, 255]);
+    let maxError = 0, changedChannels = 0;
+    const differences = [];
+    for (let i = 0; i < coarse.length; i++) {
+      const error = Math.abs(coarse[i] - fine[i]);
+      maxError = Math.max(maxError, error);
+      if (error > 1) changedChannels++;
+      if (error > 1 && differences.length < 12) differences.push([Math.floor(i/4)%128, Math.floor(i/512), i%4, coarse[i], fine[i]]);
+    }
     return {
       resolutionIndependent: coarse.every((v, i) => Math.abs(v - fine[i]) <= 1),
+      resolutionDiagnostics: { maxError, changedChannels, differences },
       moonVisible: coarse.some((v, i) => i % 4 === 0 && v > 80),
       cloudsMove: coarse.some((v, i) => v !== clouds[i]),
       distantSolidsAreNotSky: solid.every((v, i) => v === [30, 60, 90, 255][i % 4]),

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderProbe, renderPerformance, actorRenderProbe, skyRenderProbe } from "./render-probe.mjs";
 import { investigateRendering } from "./performance-investigation.mjs";
+import { environmentRenderProbe } from "./environment-probe.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const album = await (await fetch(`${baseURL}/album.json`)).json();
 const mediaCount = album.songs.filter(song => song.file || song.video).length;
@@ -121,14 +122,22 @@ run: try {
     const instanced=WebGL2RenderingContext.prototype.drawArraysInstanced;
     WebGL2RenderingContext.prototype.drawArraysInstanced=function(...args){
       if(!window.__actorProgram) window.__actorProgram=this.getParameter(this.CURRENT_PROGRAM);
+      else if(!window.__canopyProgram && this.getParameter(this.CURRENT_PROGRAM)!==window.__actorProgram)
+        window.__canopyProgram=this.getParameter(this.CURRENT_PROGRAM);
       return instanced.apply(this,args);
+    };
+    const elements=WebGL2RenderingContext.prototype.drawElementsInstanced;
+    WebGL2RenderingContext.prototype.drawElementsInstanced=function(...args){
+      if(!window.__environmentProgram) window.__environmentProgram=this.getParameter(this.CURRENT_PROGRAM);
+      return elements.apply(this,args);
     };
     const buffers=["bufferData","bufferSubData"];
     for(const name of buffers){
       const original=WebGL2RenderingContext.prototype[name];
       WebGL2RenderingContext.prototype[name]=function(...args){
         const data=args[name==="bufferData"?1:2];
-        if(data instanceof Uint8Array && data.byteLength && data.byteLength%32===0){
+        if(data instanceof Uint8Array && data.byteLength && data.byteLength%32===0 &&
+           (!window.__actorProgram || this.getParameter(this.CURRENT_PROGRAM)===window.__actorProgram)){
           const values=new Float32Array(data.slice().buffer);
           __actors=Array.from({length:values.length/8},(_,i)=>Array.from(values.slice(i*8,i*8+8)));
         }
@@ -201,6 +210,10 @@ run: try {
     break run;
   }
   const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
+  const environmentMetadata = await Bun.file("public/environment/meshes.json").json();
+  const environmentChecks = await evaluate(`(${environmentRenderProbe.toString()})(${JSON.stringify(environmentMetadata)})`);
+  console.log("Bloodshot/Blender vegetation", environmentChecks);
+  assert.ok(Object.values(environmentChecks).every(Boolean), "native tree meshes and distant canopies must render, animate and respect depth");
   const actorChecks = await evaluate(`(${actorRenderProbe.toString()})()`);
   const skyChecks = await evaluate(`(${skyRenderProbe.toString()})()`);
   console.log("full-resolution sky", skyChecks);

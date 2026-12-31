@@ -214,6 +214,25 @@ Each stage measures its own **pre-distance-filter** bass, midrange, and treble. 
 
 ## Code
 
+### Bloodshot + Blender environment
+
+The forest now uses Bloodshot-generated, Blender-refined meshes rather than
+testing every tree at every scenery ray step. Five native-bush silhouettes each
+have living and bare variants; figs retain aerial roots. Nearby leaves sway,
+and ferns, broad-leaf undergrowth and forest lanterns share the instanced mesh
+path. From 36–50 m, tree meshes transition to eight-view, mipmapped canopy
+impostors with baked normals and depth, preserving distant foliage coverage
+without tracing individual leaves. Trees render at the selected detail
+resolution, independently of the adaptive scenery pass.
+
+Bloodshot also bakes material fields, a physical twilight sky and the AgX
+colour LUT. Blender bakes vertex ambient shading and directional ground
+shadows; stage lights remain music-reactive. Editable sources live in
+`art/environment.blend` and `tools/environment/`. Rebuild assets optionally
+with `bash scripts/build-environment.sh`; ordinary builds and CI use the
+checked-in assets and need neither Blender nor Bloodshot installed.
+Format, provenance and limits: [`public/environment/README.md`](public/environment/README.md).
+
 - `app/world.blood`: config validation, stage layout, collision checks, attenuation, bass filtering.
 - `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.
 - `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.

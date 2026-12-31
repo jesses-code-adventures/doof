@@ -17,6 +17,25 @@ Sky: 512×256 equirectangular, square-root-encoded linear radiance.
 Grade: 1024×32, a 32³ AgX display LUT with red/blue packed horizontally;
 input is log₂ radiance from −12 to +4 stops. Never mip-sample the grade LUT.
 
+`vegetation.bin` contains indexed, 48-byte vertices (position, normal, UV,
+linear colour and signed ambient occlusion) followed by uint32 indices.
+`meshes.json` describes 13 models and their two mesh ranges. Generated Blood
+constants keep draw ranges in sync. The loader checks sizes, finite data and
+index bounds before uploading.
+
+`tools/environment/blender_assets.py` imports the Bloodshot GLBs, refines leaf
+size, bakes six-ray vertex AO, creates two undergrowth models and a lantern,
+and exports the indexed meshes. It also ray-bakes eight azimuths for each
+living/bare tree into `canopy.png` and `canopy-normal.png`; normal alpha carries
+local depth. The distant shader reconstructs depth and relights these images,
+instead of treating the trees as flat, prelit billboards. `shadows.rgba`
+contains four ground-shadow directions per tree variant.
+
+Blender source: `art/environment.blend`, created with Blender 5.3.1 through
+https://github.com/17twenty/blender-mcp (v0.1.0). No imported third-party art.
+The optional authoring script now runs both Bloodshot and Blender and writes
+all runtime assets; normal builds require neither application.
+
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report
 an error rather than silently leaving the environment black.

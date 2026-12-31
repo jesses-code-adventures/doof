@@ -59,6 +59,12 @@ pub struct State {
     pub far_width: u32 = 0u32
     pub far_height: u32 = 0u32
     pub actor_capacity: u64 = 0u64
+    pub plants: Vec<Plant> = []
+    pub plant_capacity: Vec<u64> = []
+    pub plant_x: f32 = 1000000.0
+    pub plant_z: f32 = 1000000.0
+    pub near_width: u32 = 1u32
+    pub near_height: u32 = 1u32
     pub dev: bool = false
     pub fps: f32 = 0.0
     pub screen_stage: Option<u64> = .None

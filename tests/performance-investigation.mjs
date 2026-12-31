@@ -55,8 +55,8 @@ export async function investigateRendering() {
     programs.push(variant);
     return variant;
   };
-  const originalDraw = gl.drawArrays, originalInstanced = gl.drawArraysInstanced;
-  let active = null, fraction = null, farSize = null, allocated = null, pass = 0, debugPixels = null, view = null;
+  const originalDraw = gl.drawArrays, originalInstanced = gl.drawArraysInstanced, originalElements = gl.drawElementsInstanced;
+  let active = null, fraction = null, farSize = null, allocated = null, pass = 0, debugPixels = null, view = null, skipVegetation = false;
   const applyView = () => {
     if (!view) return;
     const p = gl.getParameter(gl.CURRENT_PROGRAM);
@@ -93,6 +93,11 @@ export async function investigateRendering() {
   gl.drawArraysInstanced = function(...args) {
     applyView();
     return originalInstanced.apply(gl, args);
+  };
+  gl.drawElementsInstanced = function(...args) {
+    if (skipVegetation) return;
+    applyView();
+    return originalElements.apply(gl, args);
   };
   const replay = () => { pass = 0; window.__replayFrame(); };
   const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
@@ -156,8 +161,6 @@ export async function investigateRendering() {
       ["uncachedAtmosphere", text => text.replace("if(slot!=atmosphereSlot)", "if(true)"), true],
       ["searchAboveCanopy", text => text.replace("if(p.y>23.) return vec2(4.,1.);", ""), true],
       ["noAtmosphere", text => replaceBody(text, "vec3 atmosphere(", "return vec3(0);")],
-      ["noTrees", text => replaceBody(text, "vec3 closestTree(", "return vec3(0,0,-1);")],
-      ["noShrubs", text => replaceBody(text, "vec3 closestShrub(", "return vec3(0,0,-1);")],
       ["noPaths", text => replaceBody(text, "vec4 trailAt(", "return vec4(0,10000,1,-1);")],
       ["noNormalSamples", text => text.replace(/vec2 e=vec2\(1\.,-1\.\)\*\.015;[\s\S]*?n=normalize\(n\);/, "n=vec3(0,1,0);")],
       ["noSurfaceLighting", text => replaceBody(text, "vec3 lightAt(", "return vec3(.2);")],
@@ -222,15 +225,19 @@ export async function investigateRendering() {
       timings.pixelDifference = difference(capture(), cached);
       active = null;
       timings.pairedCached = await measure();
+      skipVegetation = true;
+      timings.withoutVegetation = await measure();
+      skipVegetation = false;
       results.views[name] = timings;
     }
     results.glError = gl.getError();
     return results;
   } finally {
-    active = null; fraction = null; debugPixels = null; view = null;
+    active = null; fraction = null; debugPixels = null; view = null; skipVegetation = false;
     replay();
     gl.drawArrays = originalDraw;
     gl.drawArraysInstanced = originalInstanced;
+    gl.drawElementsInstanced = originalElements;
     programs.forEach(p => gl.deleteProgram(p));
   }
 }

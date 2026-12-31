@@ -62,6 +62,7 @@ function createGpuState(canvas, gl, onContextEvent) {
     onContextEvent,
     programs: new Map(),
     buffers: new Map(),
+    vertexBuffers: new Map(),
     textures: new Map(),
     textures3d: new Map(),
     fbos: new Map(),
@@ -75,6 +76,7 @@ function createGpuState(canvas, gl, onContextEvent) {
     e.preventDefault();
     st.programs.clear();
     st.buffers.clear();
+    st.vertexBuffers.clear();
     st.textures.clear();
     st.textures3d.clear();
     st.fbos.clear();
@@ -96,6 +98,7 @@ function createGpuState(canvas, gl, onContextEvent) {
 function resetObjects(st) {
   st.programs.clear();
   st.buffers.clear();
+  st.vertexBuffers.clear();
   st.textures.clear();
   st.textures3d.clear();
   st.fbos.clear();
@@ -427,6 +430,7 @@ export function applyGpu(canvas, bytes, onContextEvent) {
       const bufId = u(), loc = u(), size = u(), stride = u(), offset = u();
       const entry = st.buffers.get(bufId);
       if (entry) {
+        st.vertexBuffers.set(loc, entry);
         gl.bindVertexArray(null);
         gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
         gl.enableVertexAttribArray(loc);
@@ -437,6 +441,7 @@ export function applyGpu(canvas, bytes, onContextEvent) {
       const bufId = u(), loc = u(), size = u(), stride = u(), offset = u(), divisor = u();
       const entry = st.buffers.get(bufId);
       if (entry) {
+        st.vertexBuffers.set(loc, entry);
         gl.bindVertexArray(null);
         gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
         gl.enableVertexAttribArray(loc);
@@ -452,7 +457,12 @@ export function applyGpu(canvas, bytes, onContextEvent) {
       const mode = MODES[bytes[p++]] ?? gl.TRIANGLES;
       const first = u(), cnt = u(), instances = u();
       gl.bindVertexArray(null);
-      gl.drawArraysInstanced(mode, first, cnt, instances);
+      // External indexed assets use the same first/count ranges as the Blood draw command.
+      const vertex = st.vertexBuffers.get(0);
+      if (vertex?.index) {
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, vertex.index);
+        gl.drawElementsInstanced(mode, cnt, gl.UNSIGNED_INT, first * 4, instances);
+      } else gl.drawArraysInstanced(mode, first, cnt, instances);
     } else if (op === OP_DRAW_FULLSCREEN) {
       gl.bindVertexArray(st.emptyVAO);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

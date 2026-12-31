@@ -1,0 +1,38 @@
+namespace bush
+
+test "vegetation caches stable native-bush placements and keeps all living and bare species" {
+    let s = new_state(r#"{"title":"Night","songs":[{"title":"One"}]}"#)
+    cache_plants(mut s)
+    assert !s.plants.is_empty()
+    let seen = Vec.filled<bool>(13u64, false)
+    for plant in s.plants {
+        assert plant.model < 13u64 && plant.width > 0.0 && plant.height > 0.0
+        seen[plant.model] = true
+        if plant.model < 10u64 {
+            assert vegetation_clear(plant.pos, s.stages, s.paths)
+            assert std.num.min(std.f32.floor(plant.seed * 5.0).to_u64(), 4u64) == plant.model / 2u64
+        }
+    }
+    for value in seen { assert value }
+    let count = s.plants.len()
+    let first = s.plants[0u64]
+    s.pos.x += 1.0
+    cache_plants(mut s)
+    assert s.plants.len() == count && distance(s.plants[0u64].pos, first.pos) == 0.0
+    s.pos.x += 14.0
+    cache_plants(mut s)
+    assert s.plant_x == 1.0
+    for plant in s.plants {
+        if plant.model < 10u64 { assert vegetation_clear(plant.pos, s.stages, s.paths) }
+    }
+}
+
+test "environment loading repaints and a lost context invalidates asset readiness" {
+    let s = new_state(r#"{"title":"Night","songs":[]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    assert !s.environment_ready
+    let _ = notify(mut s, HOST_ENVIRONMENT.to_u32(), 0u32, "", mut cmds)
+    assert s.environment_ready && s.ready
+    let _ = notify(mut s, HOST_GPU_CONTEXT_LOST.to_u32(), 0u32, "1", mut cmds)
+    assert !s.environment_ready && !s.ready && s.gpu_lost
+}

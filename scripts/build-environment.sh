@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 pin=249da6af841a5eeab8fb255f9815d8be654b3cb0
 if [[ ! -d target/bloodshot/.git ]]; then
-  git clone https://github.com/anomalyco/bloodshot.git target/bloodshot
+  git clone --no-checkout https://github.com/anomalyco/bloodshot.git target/bloodshot
+  git -C target/bloodshot checkout --detach "$pin"
 fi
 actual="$(git -C target/bloodshot rev-parse HEAD)"
 if [[ "$actual" != "$pin" ]]; then
@@ -19,3 +20,6 @@ cp tools/environment/main.blood target/bloodshot/src/examples/studies/doof_envir
   bash scripts/bloodshot build doof_environment
   ./target/doof_environment
 )
+mkdir -p public/environment
+cp target/bloodshot/target/doof-environment/{materials,sky,grade}.rgba public/environment/
+blender --background --factory-startup --python tools/environment/blender_assets.py

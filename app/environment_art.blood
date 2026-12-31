@@ -1,0 +1,263 @@
+namespace bush
+
+@derive(Copy, web.Wire)
+pub struct Plant {
+    pub pos: Point
+    pub model: u64
+    pub seed: f32
+    pub yaw: f32
+    pub width: f32 = 1.0
+    pub height: f32 = 1.0
+}
+
+pub fn cache_plants(mut s: State) {
+    let cx = std.f32.floor(s.pos.x / 14.0)
+    let cz = std.f32.floor(s.pos.z / 14.0)
+    if cx == s.plant_x && cz == s.plant_z { return }
+    s.plant_x = cx; s.plant_z = cz; s.plants.clear()
+    for x in -10i32..=10i32 {
+        for z in -10i32..=10i32 {
+            let tx = cx + x.to_f32(); let tz = cz + z.to_f32()
+            let seed = vegetation_byte(tx + 7.0, tz + 7.0).to_f32() / 255.0
+            if tree_exists(tx, tz, s.stages, s.paths) {
+                let species = std.num.min(4u64, std.f32.floor(seed * 5.0).to_u64())
+                let bare = vegetation_byte(tx + 7.0, tz + 7.0).to_u64() % 5u64 == 0u64
+                s.plants.push(Plant {
+                    pos: tree_point(tx, tz), model: species * 2u64 + if bare { 1u64 } else { 0u64 },
+                    seed, yaw: vegetation_byte(tx, tz).to_f32() / 255.0 * 6.2831853,
+                    width: 0.75 + (seed * 13.7 - std.f32.floor(seed * 13.7)) * 0.35,
+                    height: 0.65 + (seed * 19.23 - std.f32.floor(seed * 19.23)) * 0.65,
+                })
+                if seed > 0.48 {
+                    let pos = tree_point(tx, tz)
+                    s.plants.push(Plant { pos: Point { x: pos.x + 0.9, z: pos.z }, model: 12u64, seed, yaw: 0.0 })
+                }
+            }
+            if shrub_exists(tx, tz, s.stages, s.paths) {
+                s.plants.push(Plant {
+                    pos: shrub_point(tx, tz), model: if seed < 0.5 { 10u64 } else { 11u64 },
+                    seed, yaw: seed * 6.2831853, width: 0.7 + seed * 0.65, height: 0.7 + seed * 0.7,
+                })
+            }
+        }
+    }
+}
+
+pub fn visible_stages(s: State) -> Vec<u64> {
+    let visible: Vec<u64> = []
+    for i in 0..s.stages.len() {
+        if distance(s.pos, s.stages[i].center) < 155.0 { visible.push(i) }
+    }
+    visible.sort_by { a, b => distance(s.pos, s.stages[a].center).cmp(distance(s.pos, s.stages[b].center)) }
+    visible
+}
+
+pub fn draw_environment(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
+    if !s.environment_ready { return }
+    cache_plants(mut s)
+    let visible = visible_stages(s)
+    if fresh || s.plant_capacity.len() != 26u64 { s.plant_capacity = Vec.filled<u64>(26u64, 0u64) }
+    for pass in 0..3u64 {
+      g.use_program(if pass == 2u64 { 5u32 } else { 4u32 })
+      upload_scene(mut s, mut g, false)
+      g.uniform_2f("u_pixels", s.near_width.to_f32(), s.near_height.to_f32())
+      for model in 0..13u64 {
+        if (pass == 1u64 && model < 10u64) || (pass == 2u64 && model >= 10u64) { continue }
+        let lod = if pass == 0u64 { 0u64 } else { 1u64 }
+        let group = model * 2u64 + lod
+        let bytes = std.bytes.Bytes.new()
+        let count = 0u32
+        for plant in s.plants {
+            if plant.model != model { continue }
+            let metres = distance(plant.pos, s.pos)
+            let limit = if model >= 10u64 && model < 12u64 { 65.0 } else { 125.0 }
+            if metres > limit || (lod == 0u64 && metres > 50.0) || (lod == 1u64 && metres < 36.0) { continue }
+            let mix = std.num.clamp((metres - 36.0) / 14.0, 0.0, 1.0)
+            let blend = mix * mix * (3.0 - 2.0 * mix)
+            let slot = -1.0
+            let closest = 1000000.0
+            for i in 0..std.num.min(visible.len(), 25u64) {
+                let d = distance(plant.pos, s.stages[visible[i]].center)
+                if d < closest { closest = d; slot = i.to_f32() }
+            }
+            for value in [plant.pos.x, plant.pos.z, plant.yaw, plant.width, plant.height, plant.seed, slot, blend] {
+                bytes.push_u32_le(value.to_bits())
+            }
+            count += 1u32
+        }
+        if count == 0u32 { continue }
+        let buffer = 200u32 + group.to_u32()
+        if bytes.len() > s.plant_capacity[group] || s.plant_capacity[group] == 0u64 {
+            g.create_buffer(buffer, bytes.view_of(), true); s.plant_capacity[group] = bytes.len()
+        } else { g.update_buffer(buffer, 0u32, bytes.view_of()) }
+        if pass == 2u64 {
+            g.bind_attrib_instanced(buffer, 0u32, 4u32, 32u32, 0u32, 1u32)
+            g.bind_attrib_instanced(buffer, 1u32, 4u32, 32u32, 16u32, 1u32)
+            g.uniform_2f("u_bounds", ENV_RADII[model], ENV_HEIGHTS[model])
+            g.uniform_1f("u_model", model.to_f32())
+            g.draw_arrays_instanced(web.GPU_TRIANGLES, 0u32, 6u32, count)
+        } else {
+            g.bind_attrib(100u32, 0u32, 3u32, 48u32, 0u32)
+            g.bind_attrib(100u32, 1u32, 3u32, 48u32, 12u32)
+            g.bind_attrib(100u32, 2u32, 2u32, 48u32, 24u32)
+            g.bind_attrib(100u32, 3u32, 4u32, 48u32, 32u32)
+            g.bind_attrib_instanced(buffer, 4u32, 4u32, 32u32, 0u32, 1u32)
+            g.bind_attrib_instanced(buffer, 5u32, 4u32, 32u32, 16u32, 1u32)
+            g.uniform_1i("u_lod", lod.to_i32())
+            g.draw_arrays_instanced(web.GPU_TRIANGLES, ENV_STARTS[group], ENV_COUNTS[group], count)
+        }
+      }
+    }
+}
+
+pub fn environment_vertex() -> str {
+    r#"#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_position;
+layout(location=1) in vec3 a_normal;
+layout(location=2) in vec2 a_uv;
+layout(location=3) in vec4 a_color;
+layout(location=4) in vec4 a_tree;
+layout(location=5) in vec4 a_plant;
+uniform vec3 u_eye;
+uniform vec2 u_look,u_resolution;
+uniform float u_time;
+out vec2 v_uv,v_tex;
+out vec3 v_world,v_normal;
+out vec4 v_color;
+flat out vec4 v_plant;
+void main() {
+    vec3 p=a_position;
+    float leaf=step(0.,a_color.w),wave=u_time*.65+a_plant.y*19.;
+    float sway=smoothstep(.5,13.,p.y)*(.06+leaf*.07);
+    p.x+=sin(wave+p.y*.4)*sway; p.z+=cos(wave*.73+p.y*.3)*sway*.65;
+    p*=vec3(a_tree.w,a_plant.x,a_tree.w);
+    float c=cos(a_tree.z),s=sin(a_tree.z);
+    p.xz=mat2(c,s,-s,c)*p.xz;
+    v_world=p+vec3(a_tree.x,0,a_tree.y);
+    vec3 n=normalize(a_normal/vec3(a_tree.w,a_plant.x,a_tree.w));
+    n.xz=mat2(c,s,-s,c)*n.xz;
+    v_normal=n; v_color=a_color; v_plant=a_plant; v_tex=a_uv;
+    p=v_world-u_eye;
+    c=cos(u_look.x); s=sin(u_look.x); p.xz=mat2(c,-s,s,c)*p.xz;
+    c=cos(u_look.y); s=sin(u_look.y); p.yz=mat2(c,s,-s,c)*p.yz;
+    gl_Position=vec4(p.x/(u_resolution.x/u_resolution.y*.68),p.y/.68,
+        -p.z*(125.+.03)/(125.-.03)-2.*125.*.03/(125.-.03),-p.z);
+    v_uv=gl_Position.xy/gl_Position.w*.5+.5;
+}"#
+}
+
+pub fn plant_lighting() -> str {
+    r#"
+vec3 plantColor(vec3 world,vec3 n,vec3 base,float ao,bool leaf,bool emissive,float slot,vec2 screen) {
+    vec3 moonDir=normalize(vec3(-.45,.7,-.8));
+    float moon=max(dot(n,moonDir),0.);
+    vec3 illumination=vec3(.11,.17,.22)*(.5+.5*max(n.y,0.))*ao+vec3(.18,.26,.32)*moon*ao;
+    if(leaf) illumination+=vec3(.08,.13,.055)*max(dot(-n,moonDir),0.)*ao;
+    if(slot>=0.) {
+        vec3 local=stageLocal(world,slot),m=music(slot);
+        vec3 toLight=vec3(0,5,0)-local;
+        float down=max(dot(n,normalize(toLight)),leaf?.18:0.);
+        illumination+=lightColor(slot,0.)*(1.5+m.x*22.+m.y*5.)*down/(1.+dot(toLight,toLight)*.045);
+    }
+    vec3 col=base*illumination;
+    if(emissive) col=base*1.8;
+    float metres=length(world-u_eye);
+    float fog=1.-exp(-metres*(.015+.012*exp(-max(world.y,0.)*.32)));
+    col=mix(col,fogColor+vec3(.015,.025,.025)*noise(world.xz*.04+u_time*.009),fog);
+    return displayColor(col)*(1.-.22*dot(screen-.5,screen-.5));
+}"#
+}
+
+pub fn environment_shader() -> str {
+    let common = shader_library()
+    let lighting = plant_lighting()
+    let body = r#"
+in vec3 v_world,v_normal;
+in vec4 v_color;
+in vec2 v_tex;
+flat in vec4 v_plant;
+uniform int u_lod;
+uniform vec2 u_pixels;
+void main() {
+    float stipple=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    if(u_lod==0?stipple<v_plant.w:stipple>=v_plant.w) discard;
+    vec3 n=normalize(v_normal)*(gl_FrontFacing?1.:-1.);
+    bool leaf=v_color.a>=0.;
+    vec3 base=v_color.rgb;
+    if(!leaf) {
+        float tile=floor(v_plant.y*5.)==3.?1.:0.;
+        float level=max(0.,log2(max(.01,length(v_world-u_eye)*.16)));
+        base*=materialTileLod(tile,v_tex*vec2(.28,.13),level).rgb*2.2;
+    } else base*=.8+.2*sin(v_tex.x*15.+v_tex.y*19.);
+    vec3 col=plantColor(v_world,n,base,min(abs(v_color.a),1.),leaf,v_color.a>1.5,v_plant.z,gl_FragCoord.xy/u_pixels);
+    fragColor=vec4(col,1);
+    gl_FragDepth=min(length(v_world-u_eye)/125.,1.);
+}"#
+    "#version 300 es\n#define NEAR_PASS 0\n$common\n$lighting\n$body"
+}
+
+pub fn canopy_vertex() -> str {
+    r#"#version 300 es
+precision highp float;
+layout(location=0) in vec4 a_tree;
+layout(location=1) in vec4 a_plant;
+uniform vec3 u_eye;
+uniform vec2 u_resolution,u_look,u_bounds;
+uniform float u_time,u_model;
+out vec2 v_uv,v_tex;
+out vec3 v_world;
+flat out vec4 v_plant,v_frame;
+void main() {
+    vec2 corners[6]=vec2[6](vec2(0,0),vec2(1,0),vec2(0,1),vec2(0,1),vec2(1,0),vec2(1,1));
+    vec2 corner=corners[gl_VertexID];
+    vec2 toward=normalize(u_eye.xz-a_tree.xy),right=vec2(toward.y,-toward.x);
+    float c=cos(a_tree.z),s=sin(a_tree.z);
+    vec2 local=mat2(c,-s,s,c)*toward;
+    float angle=mod(atan(-local.y,local.x)+6.2831853,6.2831853)/.78539816;
+    float height=corner.y*u_bounds.y-.2;
+    vec3 p=vec3(a_tree.x,height*a_plant.x,a_tree.y);
+    p.xz+=right*((corner.x*2.-1.)*u_bounds.x*a_tree.w);
+    p.x+=sin(u_time*.65+a_plant.y*19.+height*.4)*smoothstep(.5,13.,height)*.1;
+    v_world=p; v_tex=corner; v_plant=a_plant; v_frame=vec4(u_model,angle,a_tree.z,u_bounds.x*a_tree.w);
+    p-=u_eye;
+    c=cos(u_look.x); s=sin(u_look.x); p.xz=mat2(c,-s,s,c)*p.xz;
+    c=cos(u_look.y); s=sin(u_look.y); p.yz=mat2(c,s,-s,c)*p.yz;
+    gl_Position=vec4(p.x/(u_resolution.x/u_resolution.y*.68),p.y/.68,
+        -p.z*(125.+.03)/(125.-.03)-2.*125.*.03/(125.-.03),-p.z);
+    v_uv=gl_Position.xy/gl_Position.w*.5+.5;
+}"#
+}
+
+pub fn canopy_shader() -> str {
+    let common = shader_library()
+    let lighting = plant_lighting()
+    let body = r#"
+in vec3 v_world;
+in vec2 v_tex;
+flat in vec4 v_plant,v_frame;
+uniform vec2 u_pixels;
+void main() {
+    float stipple=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    if(stipple>=v_plant.w) discard;
+    float frame=floor(v_frame.y),next=mod(frame+1.,8.),fraction=fract(v_frame.y);
+    vec2 uv=clamp(v_tex,vec2(.004),vec2(.996));
+    vec2 atA=(vec2(frame,v_frame.x)+uv)/vec2(8,10);
+    vec2 atB=(vec2(next,v_frame.x)+uv)/vec2(8,10);
+    vec4 color=mix(texture(u_canopy,atA),texture(u_canopy,atB),fraction);
+    // Bare twigs need a lower coverage threshold than leaf clusters to survive minification.
+    if(color.a<(mod(v_frame.x,2.)>.5?.035:.13)) discard;
+    vec4 data=mix(texture(u_canopyNormal,atA),texture(u_canopyNormal,atB),fraction)/color.a;
+    vec3 n=normalize(data.rgb*2.-1.);
+    float c=cos(v_frame.z),s=sin(v_frame.z);
+    n.xz=mat2(c,s,-s,c)*n.xz;
+    vec3 world=v_world;
+    world.xz+=normalize(u_eye.xz-world.xz)*(data.a-.5)*2.*v_frame.w;
+    vec3 base=color.rgb/color.a;
+    bool leaf=base.g>base.r*1.12;
+    vec3 col=plantColor(world,n,base,1.,leaf,false,v_plant.z,gl_FragCoord.xy/u_pixels);
+    fragColor=vec4(col,1);
+    gl_FragDepth=min(length(world-u_eye)/125.,1.);
+}"#
+    "#version 300 es\n#define NEAR_PASS 0\n$common\n$lighting\n$body"
+}

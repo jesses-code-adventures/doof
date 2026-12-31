@@ -30,12 +30,16 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     let near_height = std.f32.max(1.0, std.f32.round(s.height * near_scale)).to_u32()
     let far_width = std.f32.max(1.0, std.f32.round(s.width * scale)).to_u32()
     let far_height = std.f32.max(1.0, std.f32.round(s.height * scale)).to_u32()
+    s.near_width = near_width; s.near_height = near_height
     g.resize(s.width, s.height, near_scale)
     let fresh = !s.ready
     if fresh {
+        s.plant_capacity = []
         g.create_frag_program(1u32, shader(false))
         g.create_frag_program(2u32, shader(true))
         g.create_program(3u32, actor_vertex(), actor_shader())
+        g.create_program(4u32, environment_vertex(), environment_shader())
+        g.create_program(5u32, canopy_vertex(), canopy_shader())
         s.ready = true
     }
     if fresh || far_width != s.far_width || far_height != s.far_height {
@@ -62,6 +66,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.use_program(3u32)
     upload_scene(mut s, mut g, false)
     draw_people(mut s, mut g, fresh)
+    draw_environment(mut s, mut g, fresh)
     cmds.gpu("#world", g.to_vec())
 }
 
@@ -75,6 +80,9 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     g.bind_texture(3u32, 100u32, "u_materials")
     g.bind_texture(4u32, 101u32, "u_sky")
     g.bind_texture(5u32, 102u32, "u_grade")
+    g.bind_texture(6u32, 103u32, "u_shadows")
+    g.bind_texture(7u32, 104u32, "u_canopy")
+    g.bind_texture(8u32, 105u32, "u_canopyNormal")
     // A uniform keeps the driver from inlining four copies of the scene shader.
     g.uniform_1i("u_normalSamples", 4)
     g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
@@ -83,11 +91,7 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     let video_stage = -1.0
     match s.screen_stage { .Some(i) => video_stage = i.to_f32(), .None => {} }
     g.uniform_1f("u_videoStage", video_stage)
-    let visible: Vec<u64> = []
-    for i in 0..s.stages.len() {
-        if distance(s.pos, s.stages[i].center) < 155.0 { visible.push(i) }
-    }
-    visible.sort_by { a, b => distance(s.pos, s.stages[a].center).cmp(distance(s.pos, s.stages[b].center)) }
+    let visible = visible_stages(s)
     let count = std.num.min(visible.len(), 25u64)
     let poses: Vec<f32> = []
     let bases: Vec<f32> = []
@@ -183,7 +187,8 @@ uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
 uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
 uniform sampler2D u_video, u_far;
-uniform sampler2D u_materials,u_sky,u_grade;
+uniform sampler2D u_materials,u_sky,u_grade,u_shadows;
+uniform sampler2D u_canopy,u_canopyNormal;
 uniform int u_environmentReady;
 uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount, u_normalSamples;
@@ -209,6 +214,10 @@ float noise(vec2 p) {
 vec4 materialTile(float tile,vec2 uv) {
     vec2 at=vec2((tile+clamp(fract(uv.x),.004,.996))/8.,clamp(fract(uv.y),.004,.996));
     return textureGrad(u_materials,at,dFdx(uv)/vec2(8,1),dFdy(uv)/vec2(8,1));
+}
+vec4 materialTileLod(float tile,vec2 uv,float level) {
+    vec2 at=vec2((tile+clamp(fract(uv.x),.004,.996))/8.,clamp(fract(uv.y),.004,.996));
+    return textureLod(u_materials,at,level);
 }
 vec3 displayColor(vec3 linear) {
     if(u_environmentReady==0) return pow(max(1.-exp(-linear*1.3),vec3(0)),vec3(.78));
@@ -325,6 +334,23 @@ vec3 closestShrub(vec2 p) {
         if(d<nearest) { nearest=d; best=vec3(center,data.b); }
     }
     return best;
+}
+float bakedTreeShadow(vec3 p,vec3 tree) {
+    if(tree.z<0.) return 0.;
+    vec4 data=vegetationData(floor(tree.xy/14.),false);
+    float yaw=data.r*6.2831853,c=cos(yaw),s=sin(yaw);
+    mat2 turn=mat2(c,-s,s,c);
+    vec2 q=turn*(p.xz-tree.xy);
+    float scale=mix(.75+fract(tree.z*13.7)*.35,.65+fract(tree.z*19.23)*.65,.7);
+    vec2 uv=vec2(q.x,-q.y)/(48.*scale)+.5;
+    if(any(lessThan(uv,vec2(0))) || any(greaterThan(uv,vec2(1)))) return 0.;
+    vec2 moon=turn*vec2(-.45,-.8);
+    float angle=mod(atan(-moon.y,moon.x)+6.2831853,6.2831853)/1.5707963;
+    float model=min(floor(tree.z*5.),4.)*2.+(mod(floor(tree.z*255.+.5),5.)<.5?1.:0.);
+    float a=model*4.+floor(angle),b=model*4.+mod(floor(angle)+1.,4.);
+    vec2 atA=(vec2(mod(a,8.),floor(a/8.))+uv)/vec2(8,5);
+    vec2 atB=(vec2(mod(b,8.),floor(b/8.))+uv)/vec2(8,5);
+    return mix(textureLod(u_shadows,atA,1.5).r,textureLod(u_shadows,atB,1.5).r,fract(angle));
 }
 
 // One in five cached seed bytes is a snag, independently of the species.
@@ -626,6 +652,7 @@ vec2 scene(vec3 p,vec3 c) {
     // Above all geometry, preserve the 3 m step and glow weight without searching the forest.
     if(p.y>23.) return vec2(4.,1.);
     vec2 hit=vec2(p.y,1.);
+    if(u_environmentReady==0) {
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
     vec3 q=p-vec3(t.x,0,t.y);
@@ -639,8 +666,9 @@ vec2 scene(vec3 p,vec3 c) {
             hit=pick(hit,vec2(capsule(q,vec3(0,3.2,0),vec3(.9,2.8,0),.018),4.));
         }
     }
+    }
     // shortcut: undergrowth renders within 65 m for mobile cost; extend after device profiling.
-    if(p.y<1.7 && distance(p.xz,u_eye.xz)<65.) {
+    if(u_environmentReady==0 && p.y<1.7 && distance(p.xz,u_eye.xz)<65.) {
         vec3 shrub=closestShrub(p.xz);
         if(shrub.z>=0.) {
             vec3 b=p-vec3(shrub.x,0,shrub.y);
@@ -691,7 +719,8 @@ vec3 sky(vec3 rd) {
     if(u_environmentReady==1 && moon>.9994) {
         vec3 right=normalize(cross(moonDir,vec3(0,1,0))),up=cross(right,moonDir);
         vec2 moonUV=vec2(dot(rd,right),dot(rd,up))/.063+.5;
-        moonSurface=materialTile(5.,moonUV).rgb*vec3(.95,1.05,1.17);
+        float level=max(0.,log2(256./max(1.,u_resolution.y*.046)));
+        moonSurface=materialTileLod(5.,moonUV,level).rgb*vec3(.95,1.05,1.17);
     }
     col+=moonSurface*smoothstep(.9995,.99975,moon);
     col+=vec3(.08,.13,.17)*pow(max(moon,0.),45.);
@@ -705,7 +734,7 @@ vec3 sky(vec3 rd) {
     if(rd.y>.03) {
         vec2 cloudUV=rd.xz/max(rd.y,.09)*1.1+vec2(u_cloudTime*.015,u_cloudTime*.004);
         float cloud=u_environmentReady==1
-            ? materialTile(7.,cloudUV*.13).r*.65+materialTile(7.,cloudUV*.29+u_cloudTime*.0002).g*.35
+            ? materialTileLod(7.,cloudUV*.13,1.).r*.65+materialTileLod(7.,cloudUV*.29+u_cloudTime*.0002,1.).g*.35
             : noise(cloudUV*.65)*.57+noise(cloudUV*1.4+u_cloudTime*vec2(.003,-.002))*.28+noise(cloudUV*3.2)*.15;
         float cover=smoothstep(.42,.76,cloud)*smoothstep(.03,.25,rd.y);
         vec3 cloudColor=vec3(.065,.085,.11)+vec3(.045,.055,.065)*pow(max(moon,0.),8.);
@@ -813,6 +842,8 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
         return emit*(.7+react)*ribs;
     }
     vec3 tree=closestTree(p.xz);
+    if(u_environmentReady==1 && mat<1.5)
+        illumination-=vec3(.22,.31,.34)*moon*bakedTreeShadow(p,tree)*.8;
     vec2 t=tree.xy;
     vec3 l=p-vec3(t.x+.9,2.4,t.y);
     if(tree.z>.48)

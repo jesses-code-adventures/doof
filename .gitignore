@@ -6,3 +6,4 @@ __pycache__/
 audio/
 public/music/*
 !public/music/.gitkeep
+art/*.blend[0-9]
