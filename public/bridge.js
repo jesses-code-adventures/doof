@@ -77,7 +77,7 @@ export function mountPlatform(el, hook) {
   canvas.addEventListener("environment-assets", e => notify(11, 0, e.detail), { signal });
   const resize = new ResizeObserver(() => {
     const rect = canvas.getBoundingClientRect();
-    notify(1, 1, `${rect.width},${rect.height}`);
+    notify(1, 1, `${rect.width},${rect.height},${window.devicePixelRatio || 1}`);
   });
   resize.observe(canvas);
   for (const [name, req] of [["keydown", 2], ["keyup", 3]]) {

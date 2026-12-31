@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { renderProbe, renderPerformance, actorRenderProbe, skyRenderProbe } from "./render-probe.mjs";
 import { investigateRendering } from "./performance-investigation.mjs";
 import { environmentRenderProbe } from "./environment-probe.mjs";
+import { postRenderProbe } from "./post-probe.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const album = await (await fetch(`${baseURL}/album.json`)).json();
 const mediaCount = album.songs.filter(song => song.file || song.video).length;
@@ -99,18 +100,20 @@ run: try {
     const raf=window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame=callback=>raf(time=>{__renderTimes.push(time);if(__renderTimes.length>300)__renderTimes.shift();callback(time)});
     const draw=WebGL2RenderingContext.prototype.drawArrays;
-    const viewport=WebGL2RenderingContext.prototype.viewport;
-    WebGL2RenderingContext.prototype.viewport=function(x,y,w,h){
-      if(w<this.canvas.width) window.__farViewport=[w,h];
-      return viewport.call(this,x,y,w,h);
-    };
     WebGL2RenderingContext.prototype.drawArrays=function(...args){
+      if(this.getParameter(this.CURRENT_PROGRAM)===window.__worldProgram)
+        window.__farViewport=Array.from(this.getParameter(this.VIEWPORT)).slice(2);
       if(__renderPasses.length<2){
         const p=this.getParameter(this.CURRENT_PROGRAM);
         const near=this.getAttachedShaders(p).some(s=>this.getShaderSource(s).includes("#define NEAR_PASS 1"));
         if(!near) window.__worldProgram=p;
         else window.__nearProgram=p;
-        __renderPasses.push({near:near?1:0,offscreen:!!this.getParameter(this.FRAMEBUFFER_BINDING),viewport:Array.from(this.getParameter(this.VIEWPORT)),canvas:[this.canvas.width,this.canvas.height]});
+        __renderPasses.push({near:near?1:0,offscreen:!!this.getParameter(this.FRAMEBUFFER_BINDING),depth:this.getParameter(this.DEPTH_BITS),viewport:Array.from(this.getParameter(this.VIEWPORT)),canvas:[this.canvas.width,this.canvas.height]});
+      }
+      if(!window.__postProgram && __renderPasses.length>=2){
+        const p=this.getParameter(this.CURRENT_PROGRAM);
+        if(this.getAttachedShaders(p).some(s=>this.getShaderSource(s).includes("uniform float u_glowStrength")))
+          window.__postProgram=p;
       }
       return draw.apply(this,args);
     };
@@ -165,7 +168,8 @@ run: try {
   assert.ok(canvasDepth.requested && canvasDepth.bits > 0 && canvasDepth.enabled,
     `the real canvas must have a depth buffer, not just the offscreen test target: ${JSON.stringify(canvasDepth)}`);
   const passes = await evaluate("__renderPasses");
-  assert.deepEqual(passes.map(p => [p.near, p.offscreen]), [[0, true], [1, false]]);
+  assert.deepEqual(passes.map(p => [p.near, p.offscreen]), [[0, true], [1, true]]);
+  assert.ok(passes[1].depth > 0, "the composited scene must have its own depth attachment");
   assert.deepEqual(passes[1].viewport, [0, 0, ...passes[1].canvas], "nearby geometry must keep its own high-resolution pass");
   assert.ok(passes[1].canvas[0] > 900, "the nearby pass must not start at the old adaptive minimum");
   assert.ok(passes[0].viewport[2] < passes[1].viewport[2], "only the distant pass should use adaptive resolution");
@@ -218,6 +222,9 @@ run: try {
   const skyChecks = await evaluate(`(${skyRenderProbe.toString()})()`);
   console.log("full-resolution sky", skyChecks);
   assert.ok(Object.values(skyChecks).every(Boolean), "moon, clouds and atmospheric glow must survive coarse scenery without blurring");
+  const postChecks = await evaluate(`(${postRenderProbe.toString()})()`);
+  console.log("sharp highlight bloom", postChecks);
+  assert.ok(Object.values(postChecks).every(Boolean), "bloom may spread highlights but must not blur the scene");
   console.log("instanced people", actorChecks);
   assert.ok(Object.values(actorChecks).every(Boolean), "instanced people must animate, project correctly and respect scene depth");
   console.log("geometry/cloud probes", renderChecks);
@@ -426,9 +433,9 @@ run: try {
   assert.equal(Number(await evaluate("localStorage.getItem('bush-volume')")), 0);
   await click("#resume");
   await wait("!document.querySelector('#pause-menu').open");
-  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  await wait("window.innerWidth === 390 && document.querySelector('#joystick') && world.width > 0 && world.width <= 390");
+  await wait("window.innerWidth === 390 && document.querySelector('#joystick') && world.width > 390 && world.width <= 585");
   console.log("mobile", await evaluate("({viewport:[innerWidth,innerHeight],joystick:getComputedStyle(document.querySelector('#joystick')).display,canvas:[world.width,world.height],overflow:document.documentElement.scrollWidth>innerWidth})"));
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/mobile.png", Buffer.from(image.data, "base64"));
@@ -548,6 +555,28 @@ run: try {
     }
   }
   console.log("Held food passed: all five purchases render in-hand, lose bites/sips, and disappear when finished.");
+  await evaluate(`(() => {
+    const gl=world.getContext("webgl2"), extension=gl.getExtension("WEBGL_lose_context");
+    if(!extension) throw new Error("Context restoration test requires WEBGL_lose_context");
+    window.__lostContext=false; window.__restoredContext=false;
+    world.addEventListener("webglcontextlost", () => {
+      __lostContext=true;
+      __renderPasses=[]; __worldProgram=null; __nearProgram=null;
+      __actorProgram=null; __environmentProgram=null; __canopyProgram=null; __postProgram=null;
+    }, {once:true});
+    world.addEventListener("webglcontextrestored", () => { __restoredContext=true; }, {once:true});
+    window.__restoreContext=()=>extension.restoreContext();
+    extension.loseContext();
+  })()`);
+  await wait("__lostContext && world.getContext('webgl2').isContextLost()");
+  await evaluate("__restoreContext()");
+  await wait("__restoredContext && world.dataset.environment==='ready' && __environmentProgram && __canopyProgram && __postProgram && __worldUniform('u_environmentReady')===1");
+  const restoredMetadata = await Bun.file("public/environment/meshes.json").json();
+  const restoredEnvironment = await evaluate(`(${environmentRenderProbe.toString()})(${JSON.stringify(restoredMetadata)})`);
+  const restoredPost = await evaluate(`(${postRenderProbe.toString()})()`);
+  assert.ok(Object.values(restoredEnvironment).every(Boolean), "vegetation must reload and draw after context restoration");
+  assert.ok(Object.values(restoredPost).every(Boolean), "post processing must recreate its targets after context restoration");
+  console.log("Context restoration passed: meshes, canopy atlases, depth targets and bloom.");
   const errors = logs.filter(m => m.method === "Runtime.exceptionThrown" || m.params.type === "error");
   console.log("console errors", JSON.stringify(errors));
   assert.equal(errors.length, 0);

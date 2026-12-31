@@ -7,6 +7,7 @@ images, music, or runtime Bloodshot installation are required.
 
 Producer: https://github.com/anomalyco/bloodshot
 Pinned commit: `249da6af841a5eeab8fb255f9815d8be654b3cb0` (MIT).
+The producer's notice is retained in `BLOODSHOT-LICENSE.txt`.
 The optional `bash scripts/build-environment.sh` regenerates the source assets
 under `target/bloodshot/target/doof-environment/`. Normal builds use these
 checked-in assets and stay on Blood 0.0.28.
@@ -35,6 +36,19 @@ Blender source: `art/environment.blend`, created with Blender 5.3.1 through
 https://github.com/17twenty/blender-mcp (v0.1.0). No imported third-party art.
 The optional authoring script now runs both Bloodshot and Blender and writes
 all runtime assets; normal builds require neither application.
+
+Use Blender 5.3.1 on `PATH` and run from the repository root:
+
+```sh
+bash scripts/build-environment.sh
+make test release
+```
+
+For interactive authoring through Blender MCP, execute
+`runpy.run_path(<absolute tools/environment/blender_assets.py>, run_name="__main__")`.
+The exporter replaces only its marked `Doof environment` collection; it does
+not delete unrelated collections. Its generated meshes use double-sided leaf
+blades, so closed-volume normal checks are not meaningful for that foliage.
 
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report

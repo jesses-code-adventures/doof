@@ -1,79 +1,112 @@
-# Distant quality and rendering costs
+# Environment quality and rendering costs
 
-## Outcome
+## Current renderer
 
-- Nearby geometry still retains selected detail through 10 m and blends over 10–14 m.
-- Distant geometry has a half-width/half-height floor: **25% of nearby pixels instead of 9%**, a 2.78× increase. It can rise with spare frame time.
-- The moon, stars and moving clouds render at selected-detail resolution, independent of the distant target size. Only atmospheric glow is reused from the coarse pass.
-- The previous four-tap blur is gone. The compositor reuses its four depth reads for ordinary bilinear colour reconstruction.
-- No trees, shrubs, atmospheric beams, actors, outfits or animation were removed.
+- Bloodshot generates five native-bush tree species, living/bare variants,
+  material fields, physical twilight sky and a 32³ AgX display LUT.
+- Blender refines the leaves, authors ferns/undergrowth/lanterns, bakes vertex
+  ambient occlusion, eight-view canopy albedo/normal/depth atlases and four
+  ground-shadow directions per tree. Editable source: `art/environment.blend`.
+- Nearby vegetation uses indexed instances with wind and live stage lighting.
+  From 36–50 m it dithers to relit, mipmapped canopy impostors. Undergrowth
+  uses two mesh LODs. Both share real depth with scenery and people.
+- Tree/shrub SDF evaluation remains only as an asset-loading/error fallback.
+  The normal frame no longer searches every tree at every scenery ray step.
+- Selected detail is **900,000 pixels normally / 260,000 on Low**. Device pixel
+  ratio is capped at 1.5 before that budget: a 390×844 CSS phone renders
+  585×1266, not the full 3× display.
+- Adaptive distant scenery keeps its half-width/half-height floor. It reduces
+  resolution below 55 FPS and recovers slowly above 59 FPS. Nearby SDF detail
+  remains sharp through 10 m, blending to distant detail over 10–14 m.
+- Moon, stars, moving clouds, people and vegetation use selected-detail
+  resolution independently of distant scenery. Only coarse atmospheric glow
+  is reused. There is no extra distant blur.
+- Bloom extracts highlights into quarter-size targets, blurs only those
+  highlights and adds them in linearized display space. The scene texture
+  itself is never blurred. Projected video bypasses the environment grade.
 
-“Selected detail” is the existing 650,000-pixel budget, or 260,000 on Low—not unrestricted display resolution.
+Free purchases, held food, walkers, conversations, seated movement, dancing
+feet, spinners, outfits, trucks and music-reactive lights remain interactive.
 
-## Method
+## Measurement method
 
-Chrome headless, ANGLE Metal on an Apple M1 Pro; 1440×900 CSS viewport, 1020×637 rendering canvas. Whole captured command buffers are replayed, including both scenery passes and actual instanced people. Each timing uses three warmups and seven samples, reporting the median with `EXT_disjoint_timer_query_webgl2`. Interrupted timer queries fail the run.
+Headless Chrome, ANGLE Metal, Apple M1 Pro; 1440×900 CSS viewport.
+The final canvas is 1200×750 (previous renderer: 1020×637).
+Captured complete production command buffers include scenery, people,
+vegetation and bloom. GPU measurements use
+`EXT_disjoint_timer_query_webgl2`: three warmups, seven samples, median.
+Interrupted queries fail the run.
 
-Resolution experiments resize the real distant framebuffer, not an unrelated synthetic shader. Shader variants replace only the coarse scenery program; production near compositing and actor rendering remain in the frame. Camera overrides are applied consistently to both scenery passes and people.
+Resolution experiments resize both colour and depth attachments of the real
+distant framebuffer. Camera overrides apply to scenery, people and trees.
+Clocks and music levels remain frozen within a run. CPU replay time excludes
+Blood/WASM command assembly and is not total application CPU cost.
+Run measurements sequentially; clock rates and system load affect results.
 
-The scene, clocks and music levels are frozen within each run. Timings fluctuate with GPU load, clock rates and shader compilation. Replay CPU timings exclude Blood/WASM frame assembly and are **not** total application CPU cost. Separate live tests exercise normal animation and media playback.
+## Final measurements
 
-## Measurements
+Whole-frame GPU time in milliseconds, including the higher detail budget and bloom:
 
-The initial unchanged renderer measured about **56.3 live FPS**, with 11.7 ms initial / 12.7 ms settled whole-frame GPU time. After the changes and controller adjustment, a live run measured **58.1 FPS**, with 14.1 ms initial / 16.1 ms settled GPU time. Its settled distant target was **536×335**, versus the old starting 306×191. More GPU work is being used within the available frame budget; this is not a claim that every frame is now cheaper.
-
-Final controlled resolution comparisons, milliseconds for the **whole frame**:
-
-| View | 0.3 distant scale | 0.5 distant scale | 1.0 distant scale |
+| View | Diagnostic 0.3 scale | Production floor 0.5 | Full distant scale 1.0 |
 | --- | ---: | ---: | ---: |
-| Entrance | 11.17 | 14.28 | 30.76 |
-| Moon / upper canopy | 9.90 | 11.03 | 27.90 |
-| Dense forest | 12.94 | 18.44 | 38.37 |
-| Trail midpoint | 9.08 | 13.64 | 31.09 |
+| Entrance | 8.64 | 11.08 | 23.08 |
+| Moon / upper canopy | 6.56 | 8.61 | 19.87 |
+| Forest | 6.65 | 7.80 | 19.14 |
+| Trail midpoint | 5.93 | 7.13 | 19.42 |
 
-All columns use the new sharp-sky compositor. The dense forest remains the expensive case: these results do **not** establish 60 FPS in every direction.
+The pre-overhaul SDF-tree renderer, at the smaller canvas and 0.5 distant scale,
+measured 14.28 / 11.03 / 18.44 / 13.64 ms respectively. These are separate
+runs, not an isolated algorithm benchmark or a universal speedup claim.
 
-Diagnostic removals at full distant resolution reduced whole-frame time by approximately:
+A separate final live entrance run recorded **60 FPS**, with 11.25 ms initial /
+13.51 ms settled GPU time, and a settled distant target of 676×423.
+The full interaction suite independently recorded 60 FPS at 1200×750.
+This does not establish 60 FPS in arbitrary views or on phones.
 
-| Removed only for diagnosis | Time reduction |
-| --- | ---: |
-| Trees | 12 ms |
-| Paths / trail lights | 7 ms |
-| Atmospheric lighting | 7 ms |
-| Shrubs | 6 ms |
-| Surface lighting | 3 ms |
-| Extra scene samples for normals | 2 ms |
-
-These are **not isolated function timings or additive savings**. Removing geometry changes ray termination, subsequent shading and lighting. They identify which systems warrant investigation; they do not justify deleting those systems.
-
-The entrance averaged about 36 coarse ray steps. Roughly 33% of rays missed geometry, averaging 56 steps; about 4.4 steps per pixel sampled above the canopy. Approximately 3% reached the 100-iteration limit. Increasing iterations globally would cost more, so that remains unchanged.
-
-## What stayed, and what was rejected
-
-- **Keep:** atmospheric palette, lamp and beam setup reused within each stage cell; no reduction in glow sample count. The upper-canopy view measured about 11.2 ms versus 12.1 ms with setup reuse and the above-canopy skip disabled. Entrance/trail savings were near measurement noise; no universal speedup is claimed.
-- **Keep:** skip forest geometry searches above the existing 23 m geometry bound. The 3 m step cap and atmospheric sample weights stay unchanged.
-- **Keep:** reserve alpha code 255 for sky; distant solids now saturate at 63 m instead of 63.5 m, preventing far-away trees from being classified as sky. Existing conservative saturated-depth behaviour remains.
-- **Keep:** reduce distant scale below 55 FPS; restore only above 59 FPS, in 1% increments. The previous controller restored resolution until cadence fell to roughly 50 FPS, then tolerated it because its reduction threshold was only 40 FPS.
-- **Reject:** conservative nearest-tree/shrub/path caches. GPU tests checked the nearest-selection logic, but extra bookkeeping helped some views and slowed others. They were removed rather than shipping speculative complexity.
-- **Reject:** uncapped ray steps, geometry removal, reduced atmospheric lighting and constant normals. These do not meet the visual constraints.
-
-The retained fast paths matched the uncached entrance, moon and trail captures exactly in the final comparison. Dense-forest captures differed in 147 of 2.6 million channels, with a maximum 19/255 difference at a few sensitive trace/normal boundaries. Do not describe shader recompilation comparisons as universally pixel-identical.
+Removing vegetation draws diagnostically saved about 0.05–0.43 ms in the
+paired final captures. Such removals are not additive function timings.
+Disabling atmosphere caching and above-canopy skipping changed a small number
+of pixels (maximum differences 5–18/255 by view); recompilation comparisons
+are not universally pixel-identical.
 
 ## Reproduce and validate
 
-With `bash scripts/build.sh` completed and the local preview running:
+After `bash scripts/build.sh`, with the local preview running:
 
 ```sh
 DOOF_INVESTIGATE=1 bun tests/browser-check.mjs
 DOOF_PROFILE_ONLY=1 bun tests/browser-check.mjs
 DOOF_RENDER_ONLY=1 bun tests/browser-check.mjs
 bun tests/browser-check.mjs
+make test release
 ```
 
-The investigation writes `target/performance-investigation.json` and `target/investigation-{entrance,moon,forest,trail}-{0.3,0.5,1}.png`. Profiling writes `target/render-performance.json`. Run GPU measurements sequentially, not alongside another browser benchmark.
+Investigation output: `target/performance-investigation.json` and
+`target/investigation-{entrance,moon,forest,trail}-{0.3,0.5,1}.png`.
+Live profile: `target/render-performance.json`.
+Optional asset rebuild: `bash scripts/build-environment.sh`, using isolated
+Bloodshot Blood 0.0.23 and Blender. Normal builds use checked-in assets with
+Blood 0.0.28. See `public/environment/README.md` for formats and provenance.
 
-Production-shader tests verify that a 4×4 versus 128×128 coarse sky changes no output channel by more than 1/255, the moon is visible, clouds move, glow survives, and saturated distant solids remain opaque scenery rather than sky. Geometry bounds, cached beam setup, all tree species, actor animation and real-canvas occlusion are checked too.
+Final checks passed: 55 Blood tests, lint, platform/bridge/GPU/asset tests,
+26 Python tests (one additional test skipped), production packaging and the
+complete browser flow. GPU probes check all ten living/bare tree variants in
+both rendering paths, occlusion and leaf wind; actor poses and real-canvas
+occlusion; moon visibility, cloud motion and exact sky resolution independence;
+and a checkerboard proving bloom does not blur the scene.
 
-Build, 52 Blood tests, lint, platform/GPU tests, Python tests (26 passed, one skipped) and the complete browser flow passed. The previously intermittent fullscreen/tab-switch assertion did not fail in the final run; this work does not claim to fix that unrelated race.
+The browser flow covers simulated 3×-DPR touch controls, all free food purchases,
+audio/video/fullscreen, and forced WebGL context loss/restoration, followed by
+fresh vegetation and bloom probes. Asset tests check mesh bounds, finite data,
+unit normals, LOD ranges and atlas sizes.
 
-**Not established:** physical-phone GPU performance, sustained thermal performance, or 60 FPS across arbitrary views and album sizes. The raised distant floor can cost weaker GPUs; Low remains available. Subpixel static geometry and coarse saturated depth retain their documented limitations.
+## Remaining limits
+
+Physical-phone GPU behaviour, sustained thermal performance and arbitrary
+album/crowd sizes remain untested. Low stays available; the higher normal
+budget can cost weaker GPUs. This is a stylized forest, not photorealism.
+Canopy views are eight azimuths rather than full volumetric trees; tiny twigs
+and leaves can still alias, especially across LOD transitions.
+Ground shadows approximate the nearest tree and blend baked directions,
+not a general dynamic shadow map. Coarse saturated depth and subpixel SDF
+props retain their existing limitations.

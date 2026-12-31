@@ -23,13 +23,14 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     if s.gpu_lost { return }
     s.near_truck = nearest_truck(s.pos, s.trucks)
     let g = web.GpuBuffer.new()
-    let pixels = if s.low_quality { 260000.0 } else { 650000.0 }
-    let near_scale = std.f32.min(1.0, std.f32.sqrt(pixels / (s.width * s.height)))
+    let pixels = if s.low_quality { 260000.0 } else { 900000.0 }
+    let near_scale = std.f32.min(s.pixel_ratio, std.f32.sqrt(pixels / (s.width * s.height)))
     let scale = near_scale * s.render_scale
     let near_width = std.f32.max(1.0, std.f32.round(s.width * near_scale)).to_u32()
     let near_height = std.f32.max(1.0, std.f32.round(s.height * near_scale)).to_u32()
     let far_width = std.f32.max(1.0, std.f32.round(s.width * scale)).to_u32()
     let far_height = std.f32.max(1.0, std.f32.round(s.height * scale)).to_u32()
+    let resized = s.near_width != near_width || s.near_height != near_height
     s.near_width = near_width; s.near_height = near_height
     g.resize(s.width, s.height, near_scale)
     let fresh = !s.ready
@@ -40,7 +41,19 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         g.create_program(3u32, actor_vertex(), actor_shader())
         g.create_program(4u32, environment_vertex(), environment_shader())
         g.create_program(5u32, canopy_vertex(), canopy_shader())
+        g.create_frag_program(6u32, bloom_shader())
+        g.create_frag_program(7u32, resolve_shader())
         s.ready = true
+    }
+    if fresh || resized {
+        g.create_texture_rgba(4u32, near_width, near_height, [], true, false)
+        g.create_fbo(2u32, 4u32)
+        let w = std.num.max(1u32, near_width / 4u32)
+        let h = std.num.max(1u32, near_height / 4u32)
+        g.create_texture_rgba(5u32, w, h, [], true, false)
+        g.create_fbo(3u32, 5u32)
+        g.create_texture_rgba(6u32, w, h, [], true, false)
+        g.create_fbo(4u32, 6u32)
     }
     if fresh || far_width != s.far_width || far_height != s.far_height {
         g.create_texture_rgba(3u32, far_width, far_height, [], true, false)
@@ -51,7 +64,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         g.use_program(if near { 2u32 } else { 1u32 })
         upload_scene(mut s, mut g, fresh && !near)
         if near {
-            g.bind_fbo(0u32)
+            g.bind_fbo(2u32)
             g.viewport(0u32, 0u32, near_width, near_height)
             g.clear_color(0.0, 0.0, 0.0, 1.0)
             g.bind_texture(2u32, 3u32, "u_far")
@@ -60,6 +73,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
             g.bind_texture(2u32, 2u32, "u_far")
             g.bind_fbo(1u32)
             g.viewport(0u32, 0u32, far_width, far_height)
+            g.clear_color(0.0, 0.0, 0.0, 1.0)
         }
         g.draw_fullscreen()
     }
@@ -67,6 +81,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     upload_scene(mut s, mut g, false)
     draw_people(mut s, mut g, fresh)
     draw_environment(mut s, mut g, fresh)
+    finish_frame(s, mut g)
     cmds.gpu("#world", g.to_vec())
 }
 
@@ -822,10 +837,10 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     if(mat>=19. && mat<20.) return truckSign(floor((mat-19.)*4.+.5))*1.6;
     if(mat>=13. && mat<14.) return color*2.;
     if(mat>9.5 && mat<10.5) {
-        // Undo the final gamma curve so the projected video keeps its own colours.
+        // Display-referred video bypasses the environment's filmic grade.
         vec2 videoUV=screenUV(a,u_videoAspect);
         if(any(lessThan(videoUV,vec2(0))) || any(greaterThan(videoUV,vec2(1)))) return vec3(0);
-        return pow(texture(u_video,videoUV).rgb,vec3(1.28))*.95;
+        return texture(u_video,videoUV).rgb;
     }
     if(mat>8.5 && mat<9.5) {
         vec3 m=music(c.z);
@@ -1024,8 +1039,10 @@ pub fn shader(near: bool) -> str {
         // The coarse pass stores only atmospheric light; the near pass supplies a sharp sky.
         fragColor=vec4(1.-exp(-glow*4.),1.); return;
     }
-    col+=glow;
-    col=finishColor(col,v_uv);
+    if(mat<9.5 || mat>10.5) {
+        col+=glow;
+        col=finishColor(col,v_uv);
+    }
     if(u_nearPass==1) col=mix(col,distantColor,distantBlend(t));
     fragColor=vec4(col,u_nearPass==1?1.:found?surfaceCode(t,mat)/255.:1.);
     gl_FragDepth=found?min(t/125.,1.):1.;

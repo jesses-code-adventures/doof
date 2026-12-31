@@ -16,6 +16,17 @@ const mesh = decodeMesh(meshBytes);
 const metadata = JSON.parse(await readFile("public/environment/meshes.json", "utf8"));
 assert.equal(metadata.bounds.length, 13);
 assert.equal(metadata.ranges.length, 26);
+const constants = await readFile("app/environment_assets.blood", "utf8");
+for (const [name, expected] of [
+  ["ENV_STARTS", metadata.ranges.map(range => range[0])],
+  ["ENV_COUNTS", metadata.ranges.map(range => range[1])],
+  ["ENV_RADII", metadata.bounds.map(bound => bound[0]+.5)],
+  ["ENV_HEIGHTS", metadata.bounds.map(bound => bound[1]+.6)],
+]) {
+  const values = constants.match(new RegExp(`${name}: [^=]+ = (\\[[^\\]]+\\])`));
+  assert.ok(values, `${name} must be generated`);
+  assert.deepEqual(JSON.parse(values[1].replace(/u32/g, "")), expected, `${name} must match the mesh metadata`);
+}
 for (let i = 0; i < 26; i += 2) {
   const [start, count] = metadata.ranges[i], far = metadata.ranges[i + 1];
   assert.ok(count > 0 && start + count <= mesh.indices.length);
@@ -23,6 +34,9 @@ for (let i = 0; i < 26; i += 2) {
   assert.ok(far[1] <= count, "distant LOD must not add geometry");
 }
 assert.ok(mesh.data.every(Number.isFinite));
+for (let i = 0; i < mesh.data.length; i += 12) {
+  assert.ok(Math.abs(Math.hypot(mesh.data[i+3], mesh.data[i+4], mesh.data[i+5])-1)<.001, "mesh normals must be unit vectors");
+}
 assert.throws(() => decodeMesh(meshBytes.subarray(0, -1)), /Invalid environment mesh size/);
 const corrupt = new Uint8Array(meshBytes);
 new DataView(corrupt.buffer).setUint32(corrupt.byteLength - 4, 0xffffffff, true);

@@ -52,7 +52,7 @@ assert.ok(messages.some(m => m.kind === 9 && m.payload === "platform\nready\n"))
 assert.ok(messages.some(m => m.kind === 6 && m.payload === "1"));
 observer.callback();
 await Promise.resolve();
-assert.deepEqual(messages.at(-1), { kind: 1, req: 1, payload: "390,844" });
+assert.deepEqual(messages.at(-1), { kind: 1, req: 1, payload: "390,844,1" });
 send({ kind: "raf" }); send({ kind: "raf" });
 assert.equal(frames.size, 1, "only one animation frame may be outstanding");
 frame(100);

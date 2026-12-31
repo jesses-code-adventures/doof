@@ -75,4 +75,27 @@ clear[0] = 12;
 new DataView(clear.buffer).setFloat32(13, 1, true);
 run(clear);
 assert.ok(depthCleared, "every world frame must reset actor depth as well as colour");
+let depthCreated = 0, depthDeleted = 0, attached = 0;
+const sizes = [];
+Object.assign(gl, {
+  FRAMEBUFFER: 301, COLOR_ATTACHMENT0: 302, FRAMEBUFFER_COMPLETE: 303,
+  RENDERBUFFER: 304, RENDERBUFFER_BINDING: 305, DEPTH_COMPONENT16: 306, DEPTH_ATTACHMENT: 307,
+  createFramebuffer: () => ({}), deleteFramebuffer() {}, bindFramebuffer() {}, framebufferTexture2D() {},
+  createRenderbuffer() { depthCreated++; return {}; },
+  deleteRenderbuffer() { depthDeleted++; },
+  bindRenderbuffer() {},
+  renderbufferStorage(_target, format, w, h) { assert.equal(format, this.DEPTH_COMPONENT16); sizes.push([w, h]); },
+  framebufferRenderbuffer(_target, attachment) { assert.equal(attachment, this.DEPTH_ATTACHMENT); attached++; },
+  checkFramebufferStatus() { return this.FRAMEBUFFER_COMPLETE; },
+});
+const getParameter = gl.getParameter;
+gl.getParameter = name => name === gl.RENDERBUFFER_BINDING ? null : getParameter.call(gl, name);
+gl.texImage2D = () => {};
+gl.deleteTexture = () => {};
+run([...create(4, 16, 16), 9, 2, 4]);
+run([...create(4, 20, 20), 9, 2, 4]);
+assert.equal(depthCreated, 2);
+assert.equal(depthDeleted, 1, "resizing a render target must retire its old depth attachment");
+assert.equal(attached, 2);
+assert.deepEqual(sizes, [[16, 16], [20, 20]]);
 console.log("GPU checks passed: video bindings and shared scene/actor depth.");

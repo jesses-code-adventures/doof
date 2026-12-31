@@ -90,9 +90,9 @@ pub fn PointerEvent.parse(s: str) -> PointerEvent {
 }
 
 @derive(Copy)
-pub struct ResizeEvent { pub width: f64, pub height: f64 }
+pub struct ResizeEvent { pub width: f64, pub height: f64, pub pixel_ratio: f64 }
 pub fn ResizeEvent.parse(s: str) -> ResizeEvent {
-    ResizeEvent { width: number_part(s, 0u64), height: number_part(s, 1u64) }
+    ResizeEvent { width: number_part(s, 0u64), height: number_part(s, 1u64), pixel_ratio: number_part(s, 2u64) }
 }
 
 @derive(Copy)

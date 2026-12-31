@@ -36,3 +36,17 @@ test "environment loading repaints and a lost context invalidates asset readines
     let _ = notify(mut s, HOST_GPU_CONTEXT_LOST.to_u32(), 0u32, "1", mut cmds)
     assert !s.environment_ready && !s.ready && s.gpu_lost
 }
+
+test "retina rendering respects a bounded pixel ratio and the selected pixel budget" {
+    let s = new_state(r#"{"title":"Night","songs":[]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, HOST_RESIZE.to_u32(), 1u32, "390,844,3", mut cmds)
+    assert s.pixel_ratio == 1.5
+    assert s.near_width == 585u32 && s.near_height == 1266u32
+    s.low_quality = true
+    paint(mut s, mut cmds)
+    assert s.near_width < 390u32
+    assert s.near_width.to_u64() * s.near_height.to_u64() < 261000u64
+    let _ = notify(mut s, HOST_RESIZE.to_u32(), 1u32, "390,844,NaN", mut cmds)
+    assert s.pixel_ratio == 1.0
+}

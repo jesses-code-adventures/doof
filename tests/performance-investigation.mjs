@@ -80,6 +80,11 @@ export async function investigateRendering() {
       gl.activeTexture(gl.TEXTURE0 + 7); gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindTexture(gl.TEXTURE_2D, spareBinding); gl.activeTexture(unit);
+      const depth = gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+      const previous = gl.getParameter(gl.RENDERBUFFER_BINDING);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, previous);
       allocated = { texture, width, height };
     }
     gl.viewport(0, 0, width, height);
@@ -91,6 +96,7 @@ export async function investigateRendering() {
     return result;
   };
   gl.drawArraysInstanced = function(...args) {
+    if (skipVegetation && gl.getParameter(gl.CURRENT_PROGRAM) !== window.__actorProgram) return;
     applyView();
     return originalInstanced.apply(gl, args);
   };

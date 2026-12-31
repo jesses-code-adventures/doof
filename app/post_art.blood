@@ -1,0 +1,77 @@
+namespace bush
+
+pub fn finish_frame(s: State, mut g: web.GpuBuffer) {
+    let w = std.num.max(1u32, s.near_width / 4u32)
+    let h = std.num.max(1u32, s.near_height / 4u32)
+    g.use_program(6u32)
+    g.bind_fbo(3u32)
+    g.viewport(0u32, 0u32, w, h)
+    g.clear_color(0.0, 0.0, 0.0, 1.0)
+    g.bind_texture(9u32, 4u32, "u_source")
+    g.uniform_1i("u_extract", 1)
+    g.uniform_2f("u_direction", 0.0, 0.0)
+    g.draw_fullscreen()
+    g.bind_fbo(4u32)
+    g.clear_color(0.0, 0.0, 0.0, 1.0)
+    g.bind_texture(9u32, 5u32, "u_source")
+    g.uniform_1i("u_extract", 0)
+    g.uniform_2f("u_direction", 1.0 / w.to_f32(), 0.0)
+    g.draw_fullscreen()
+    g.use_program(7u32)
+    g.bind_fbo(0u32)
+    g.viewport(0u32, 0u32, s.near_width, s.near_height)
+    g.clear_color(0.0, 0.0, 0.0, 1.0)
+    g.bind_texture(9u32, 4u32, "u_scene")
+    g.bind_texture(10u32, 6u32, "u_glow")
+    g.uniform_2f("u_direction", 0.0, 1.0 / h.to_f32())
+    g.uniform_1f("u_glowStrength", 0.18)
+    g.draw_fullscreen()
+}
+
+pub fn bloom_shader() -> str {
+    r#"#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 fragColor;
+uniform sampler2D u_source;
+uniform vec2 u_direction;
+uniform int u_extract;
+void main() {
+    vec3 col;
+    if(u_extract==1) {
+        vec2 d=.5/vec2(textureSize(u_source,0));
+        col=.25*(texture(u_source,v_uv+d).rgb+texture(u_source,v_uv-d).rgb+
+            texture(u_source,v_uv+vec2(d.x,-d.y)).rgb+texture(u_source,v_uv+vec2(-d.x,d.y)).rgb);
+        col=pow(col,vec3(2.2));
+        float peak=max(max(col.r,col.g),col.b);
+        col*=smoothstep(.30,.65,peak);
+    } else {
+        col=texture(u_source,v_uv).rgb*.227027;
+        col+=(texture(u_source,v_uv+u_direction*1.384615).rgb+
+            texture(u_source,v_uv-u_direction*1.384615).rgb)*.316216;
+        col+=(texture(u_source,v_uv+u_direction*3.230769).rgb+
+            texture(u_source,v_uv-u_direction*3.230769).rgb)*.070270;
+    }
+    fragColor=vec4(col,1);
+}"#
+}
+
+pub fn resolve_shader() -> str {
+    r#"#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 fragColor;
+uniform sampler2D u_scene,u_glow;
+uniform vec2 u_direction;
+uniform float u_glowStrength;
+void main() {
+    // Only the extracted highlights are blurred; the moon, silhouettes and scene stay sharp.
+    vec3 glow=texture(u_glow,v_uv).rgb*.227027;
+    glow+=(texture(u_glow,v_uv+u_direction*1.384615).rgb+
+        texture(u_glow,v_uv-u_direction*1.384615).rgb)*.316216;
+    glow+=(texture(u_glow,v_uv+u_direction*3.230769).rgb+
+        texture(u_glow,v_uv-u_direction*3.230769).rgb)*.070270;
+    vec3 scene=pow(texture(u_scene,v_uv).rgb,vec3(2.2));
+    fragColor=vec4(pow(scene+glow*u_glowStrength,vec3(1./2.2)),1);
+}"#
+}

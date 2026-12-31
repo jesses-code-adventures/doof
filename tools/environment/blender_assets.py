@@ -169,6 +169,8 @@ for model, objects in enumerate(models):
                     if key not in normals:
                         p = transform @ vertex.co
                         n = (normal_matrix @ mesh.corner_normals[loop_index].vector).normalized()
+                        if n.length_squared < .5:
+                            n = up.copy()
                         tangent = n.cross(up if abs(n.z) < .9 else Vector((1, 0, 0))).normalized()
                         bitangent = n.cross(tangent)
                         blocked = 0
@@ -281,6 +283,12 @@ for position, energy, color in [((20,-20,30), 4500, (.64,.76,1)), ((45,10,30), 7
     own(lamp)
     lamp.data.energy, lamp.data.color, lamp.data.shape, lamp.data.size = energy, color, "DISK", 25
 bpy.context.scene.world.color = (.12,.12,.12)
+bpy.ops.object.light_add(type="SUN", rotation=(math.radians(35), math.radians(-25), math.radians(-30)))
+sun = bpy.context.object
+own(sun)
+sun.name = "Asset inspection sun"
+sun.data.energy = 3
+sun.data.color = (1, .91, .78)
 art = ROOT / "art"
 art.mkdir(exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(art / "environment.blend"))

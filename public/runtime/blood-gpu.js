@@ -358,7 +358,7 @@ export function applyGpu(canvas, bytes, onContextEvent) {
     } else if (op === OP_CREATE_FBO) {
       const id = u(), texId = u();
       const old = st.fbos.get(id);
-      if (old) gl.deleteFramebuffer(old.fbo);
+      if (old) { gl.deleteFramebuffer(old.fbo); gl.deleteRenderbuffer(old.depth); }
       const texEntry = st.textures.get(texId);
       const fbo = gl.createFramebuffer();
       const prev = st.currentFbo ? (st.fbos.get(st.currentFbo)?.fbo ?? null) : null;
@@ -366,11 +366,17 @@ export function applyGpu(canvas, bytes, onContextEvent) {
       if (texEntry) {
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texEntry.tex, 0);
       }
+      const previousDepth = gl.getParameter(gl.RENDERBUFFER_BINDING);
+      const depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, texEntry?.w || 1, texEntry?.h || 1);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, previousDepth);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
         console.error("blood-gpu: framebuffer " + id + " incomplete");
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, prev);
-      st.fbos.set(id, { fbo, texId });
+      st.fbos.set(id, { fbo, texId, depth });
     } else if (op === OP_BIND_FBO) {
       const id = u();
       if (id === 0) {
