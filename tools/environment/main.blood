@@ -1,0 +1,188 @@
+/// Offline asset producer, built inside the pinned Bloodshot workspace.
+/// No audio, host renderer, or Bloodshot dependency enters the browser build.
+namespace bloodshot.doof_environment
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn byte(x: f32) -> u8 { (std.num.clamp(x, 0.0f32, 1.0f32) * 255.0 + 0.5).to_u8() }
+priv fn wave(x: f32) -> f32 { 0.5 + 0.5 * std.f32.sin(x) }
+
+priv fn tree_spec(species: u64) -> bloodshot.TreeSpec {
+    let preset = match species {
+        0 => bloodshot.TreeSpecies.Maple
+        1 => bloodshot.TreeSpecies.Oak
+        2 => bloodshot.TreeSpecies.Pine
+        3 => bloodshot.TreeSpecies.Birch
+        _ => bloodshot.TreeSpecies.Oak
+    }
+    let s = preset.spec(831u64 + species * 149)
+    s.max_nodes = 430
+    s.attractor_count = 360
+    s.flushes = 48
+    s.bark.max_sides = 7
+    s.bark.min_sides = 3
+    s.bark.subdivisions = 1
+    s.foliage.max_leaves = 1800
+    s.foliage.shape = .Lanceolate
+    s.foliage.leaf_length = 0.24
+    s.foliage.leaf_width_ratio = 0.24
+    s.foliage.internode_m = 0.12
+    if species == 0 {
+        s.height_m = 13.0; s.trunk_height_m = 6.0; s.crown_radius_m = 4.2
+        s.wander = 0.35; s.foliage.droop_rad = 0.58
+    } else if species == 1 {
+        s.height_m = 6.8; s.trunk_height_m = 1.8; s.crown_radius_m = 3.2
+        s.foliage.shape = .Ovate; s.foliage.leaf_length = 0.20
+        s.foliage.leaf_width_ratio = 0.42; s.foliage.max_leaves = 2200
+    } else if species == 2 {
+        s.height_m = 14.0; s.trunk_height_m = 3.6; s.crown_radius_m = 2.7
+        s.droop_shoots = 65; s.droop_length_m = 2.0
+        s.foliage.shape = .NeedleCluster; s.foliage.leaf_length = 0.30
+        s.foliage.leaf_width_ratio = 0.06; s.foliage.max_leaves = 2200
+    } else if species == 3 {
+        s.height_m = 11.5; s.trunk_height_m = 4.0; s.crown_radius_m = 3.2
+        s.stem_count = 3; s.droop_shoots = 12
+        s.foliage.leaf_length = 0.18; s.foliage.leaf_width_ratio = 0.30
+    } else {
+        s.height_m = 10.0; s.trunk_height_m = 3.8; s.crown_radius_m = 5.0
+        s.pipe.max_trunk_radius = 0.55; s.pipe.buttress_depth = 0.5
+        s.foliage.shape = .Ovate; s.foliage.leaf_length = 0.24
+        s.foliage.leaf_width_ratio = 0.50; s.foliage.max_leaves = 2400
+    }
+    s
+}
+
+priv fn export_tree(species: u64, bare: bool, tree: bloodshot.BotanicalTree, dir: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let scene = bloodshot.Scene3D {}
+    scene.begin(bloodshot.Camera3D { eye: v(0.0, 6.0, 20.0), target: v(0.0, 6.0, 0.0), fov_y_deg: 45.0, focus_distance: 20.0 }, bloodshot.Trace3D {})
+    let color = if species == 3 { v(0.57, 0.50, 0.37) } else if species == 0 { v(0.52, 0.53, 0.43) } else { v(0.25, 0.18, 0.115) }
+    scene.instance(g.add(tree.bark.clone()), bloodshot.Transform3D {}, bloodshot.Material3D { albedo: color, roughness: 0.92 })
+    if species == 4 {
+        let roots = bloodshot.Mesh3D {}
+        for i in 0..8u64 {
+            let angle = i.to_f32() * 2.39996323
+            let x = std.f32.cos(angle) * (1.1 + (i % 3).to_f32() * 0.5)
+            let z = std.f32.sin(angle) * (1.1 + (i % 3).to_f32() * 0.5)
+            roots.push_tube(v(x, 0.0, z), v(x * 1.12, 6.2, z * 1.12), bloodshot.TubeOptions {
+                r0: 0.09, r1: 0.045, segments: 5, cap: true
+            })
+        }
+        scene.instance(g.add(move roots), bloodshot.Transform3D {}, bloodshot.Material3D { albedo: color, roughness: 0.92 })
+    }
+    if !bare {
+        let foliage = if species == 0 { v(0.18, 0.27, 0.20) } else if species == 1 { v(0.23, 0.29, 0.10) } else { v(0.10, 0.23, 0.115) }
+        scene.instance(g.add(tree.foliage.clone()), bloodshot.Transform3D {}, bloodshot.Material3D {
+            albedo: foliage, roughness: 0.76
+        })
+    }
+    let suffix = if bare { "bare" } else { "living" }
+    let bytes = bloodshot.export_scene_glb(g, scene)?
+    std.sys.Fs.write("$dir/tree-$species-$suffix.glb", bytes)?
+}
+
+priv fn textures(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("Baking Bloodshot material fields...")
+    let size = 256u32
+    let atlas = bloodshot.Color2D.zeros(size * 8, size)
+    let coarse = bloodshot.fbm_tile(size, size, 4, 5, 3127)
+    let fine = bloodshot.fbm_tile(size, size, 24, 3, 783)
+    for y in 0..size {
+        for x in 0..size {
+            let u = x.to_f32() / size.to_f32()
+            let w = y.to_f32() / size.to_f32()
+            let a = coarse.get(x, y); let b = fine.get(x, y)
+            for tile in 0..8u32 {
+                let c = v(0.0, 0.0, 0.0)
+                let h = a
+                if tile < 2 {
+                    let grain = wave(u * 110.0 + a * 17.0 + wave(w * 18.0) * 2.0)
+                    h = if tile == 0 { grain * 0.55 + b * 0.45 } else { wave(w * 85.0 + a * 9.0) * 0.6 + b * 0.4 }
+                    c = if tile == 0 { v(0.24 + h * 0.37, 0.27 + h * 0.34, 0.20 + h * 0.30) }
+                        else { v(0.39 + h * 0.35, 0.32 + h * 0.35, 0.21 + h * 0.34) }
+                } else if tile == 2 {
+                    h = wave(u * 125.6637 + a * 20.0) * 0.6 + b * 0.4
+                    c = v(0.20 + h * 0.28, 0.09 + h * 0.17, 0.035 + h * 0.10)
+                } else if tile == 3 {
+                    h = a * 0.45 + b * 0.55
+                    let litter = std.f32.pow(wave(u * 120.0 + a * 30.0) * wave(w * 150.0 + b * 25.0), 8.0)
+                    c = v(0.07 + h * 0.15 + litter * 0.22, 0.065 + h * 0.12 + litter * 0.10, 0.035 + h * 0.065)
+                } else if tile == 4 {
+                    h = wave(u * 804.2477) * wave(w * 804.2477) * 0.35 + b * 0.65
+                    c = v(0.46 + h * 0.18, 0.34 + h * 0.17, 0.20 + h * 0.15)
+                } else if tile == 5 {
+                    h = a * 0.7 + b * 0.3
+                    for crater in 0..27u32 {
+                        let k = crater.to_f32()
+                        let cx = wave(k * 12.713) * 0.9 + 0.05
+                        let cy = wave(k * 7.717 + 2.0) * 0.9 + 0.05
+                        let r = 0.015 + wave(k * 23.3) * 0.06
+                        let d = std.f32.sqrt((u-cx)*(u-cx)+(w-cy)*(w-cy)) / r
+                        h += std.f32.exp(-(d-1.0)*(d-1.0)*35.0)*0.2 - std.f32.exp(-d*d*2.5)*0.18
+                    }
+                    c = v(h * 0.75 + 0.17, h * 0.76 + 0.18, h * 0.78 + 0.20)
+                } else if tile == 6 {
+                    h = wave(u * 65.0 + a * 14.0) * wave(w * 72.0 + a * 20.0)
+                    c = v(0.10 + a * 0.18, 0.18 + a * 0.20, 0.06 + a * 0.11)
+                } else {
+                    h = std.num.clamp((a - 0.38) * 3.0, 0.0f32, 1.0f32)
+                    c = v(a, b, h)
+                }
+                atlas.set(tile * size + x, y, bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: h })
+            }
+        }
+    }
+    std.sys.Fs.write("$dir/materials.rgba", atlas.to_linear_rgba8())?
+    std.sys.Stdio.eprintln("Baking physical twilight sky...")
+    let sky = bloodshot.bake_physical_sky(512, 256, bloodshot.PhysicalSkyOptions {
+        sun_elevation_deg: -5.5, sun_azimuth_deg: 130.0, turbidity: 2.4
+        air_density: 1.0, dust_density: 0.65, ozone_density: 1.8, exposure: 0.6
+    })
+    let sky_bytes = std.bytes.Bytes.new()
+    for i in 0..sky.r.len() {
+        sky_bytes.push_byte(byte(std.f32.sqrt(sky.r[i])))
+        sky_bytes.push_byte(byte(std.f32.sqrt(sky.g[i])))
+        sky_bytes.push_byte(byte(std.f32.sqrt(sky.b[i])))
+        sky_bytes.push_byte(255u8)
+    }
+    std.sys.Fs.write("$dir/sky.rgba", std.bytes.Bytes.into_vec(move sky_bytes))?
+    let lut = std.bytes.Bytes.new()
+    for g in 0..32u64 {
+        for b in 0..32u64 {
+            for r in 0..32u64 {
+                let graded = bloodshot.gpu.agx_forward(bloodshot.gpu.RgbF {
+                    r: std.f64.pow(2.0, r.to_f64() / 31.0 * 16.0 - 12.0)
+                    g: std.f64.pow(2.0, g.to_f64() / 31.0 * 16.0 - 12.0)
+                    b: std.f64.pow(2.0, b.to_f64() / 31.0 * 16.0 - 12.0)
+                }, 1.06)
+                lut.push_byte(byte(std.f64.pow(graded.r, 1.0 / 2.2).to_f32()))
+                lut.push_byte(byte(std.f64.pow(graded.g, 1.0 / 2.2).to_f32()))
+                lut.push_byte(byte(std.f64.pow(graded.b, 1.0 / 2.2).to_f32()))
+                lut.push_byte(255u8)
+            }
+        }
+    }
+    std.sys.Fs.write("$dir/grade.rgba", std.bytes.Bytes.into_vec(move lut))?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let dir = "target/doof-environment"
+            std.sys.Fs.make_dir_all(dir)?
+            for species in 0..5u64 {
+                std.sys.Stdio.eprintln("Growing native-bush tree $species...")
+                let tree = bloodshot.BotanicalTree.grow(tree_spec(species))
+                assert tree.bark.indices.len() > 0 && tree.foliage.indices.len() > 0
+                export_tree(species, false, tree, dir)?
+                export_tree(species, true, tree, dir)?
+            }
+            textures(dir)?
+            std.sys.Stdio.eprintln("Bloodshot assets ready in $dir")
+            0u8
+        } catch {
+            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln(detail); 1u8 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not write environment assets"); 1u8 }
+        }
+    }
+}

@@ -74,6 +74,7 @@ export function mountPlatform(el, hook) {
   };
   hook.mounted(el, { push: (event, data = "") => notify(9, 0, `platform\n${event}\n${data}`) });
   const canvas = el.querySelector("#world");
+  canvas.addEventListener("environment-assets", e => notify(11, 0, e.detail), { signal });
   const resize = new ResizeObserver(() => {
     const rect = canvas.getBoundingClientRect();
     notify(1, 1, `${rect.width},${rect.height}`);

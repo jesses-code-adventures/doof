@@ -242,8 +242,8 @@ def package_release(dist, out):
                     raise ValueError(f"Missing JavaScript import in {relative}: {specifier}")
                 suffix = ("?" + url.query if url.query else "") + ("#" + url.fragment if url.fragment else "")
                 return f"{prefix}{quote_char}/{asset(imported)}{suffix}{quote_char}"
-            # shortcut: our static/from/dynamic import strings only; use a parser if module syntax grows.
-            data = re.sub(r"""(\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(["'])([^"'\s]+)\2""",
+            # shortcut: literal imports and new URL assets only; use a parser if module syntax grows.
+            data = re.sub(r"""(\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\bnew\s+URL\s*\(\s*)(["'])([^"'\s]+)\2""",
                           rewrite, data.decode()).encode()
         key = f"assets/{hashlib.sha256(data).hexdigest()}/{relative.as_posix()}"
         destination = out / key

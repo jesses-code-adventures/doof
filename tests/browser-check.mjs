@@ -149,6 +149,7 @@ run: try {
     throw error;
   }
   let image;
+  await wait("world.dataset.environment === 'ready' && __worldUniform('u_environmentReady') === 1");
   if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
   const canvasDepth = await evaluate("(() => {const gl=world.getContext('webgl2');return {requested:gl.getContextAttributes().depth,bits:gl.getParameter(gl.DEPTH_BITS),enabled:gl.isEnabled(gl.DEPTH_TEST)}})()");

@@ -27,13 +27,13 @@ const frame = now => {
 };
 const input = new EventTarget(), messages = [];
 input.addEventListener("input", () => messages.push(JSON.parse(input.value)));
-const canvas = {
+const canvas = Object.assign(new EventTarget(), {
   getBoundingClientRect: () => ({ width: 390, height: 844 }),
   focus() { this.focused = true; },
   setPointerCapture(id) { this.pointer = id; },
   hasPointerCapture(id) { return this.pointer === id; },
   releasePointerCapture() { this.pointer = null; },
-};
+});
 const el = new EventTarget();
 el.id = "platform";
 el.querySelector = selector => selector === "#host-events" ? input : canvas;
@@ -65,6 +65,9 @@ send({ kind: "frame", paused: true });
 send({ kind: "raf" }); frame(5000);
 await Promise.resolve();
 assert.equal(messages.at(-1).payload, "5000,0", "resuming must not advance world time by the pause duration");
+canvas.dispatchEvent(new CustomEvent("environment-assets", { detail: "" }));
+await Promise.resolve();
+assert.deepEqual(messages.at(-1), { kind: 11, req: 0, payload: "" });
 send({ kind: "volume", value: 0.25 });
 assert.equal(localStorage.getItem("bush-volume"), "0.25");
 send({ kind: "focus" });

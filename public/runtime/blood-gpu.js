@@ -1,5 +1,6 @@
 // blood-gpu.js — dependency-free BWGL v1 WebGL2 command-buffer runner.
 // Mirrors pkg/web/gpu.blood byte-for-byte. Registers window.__bw_caps.gpu.
+import { loadEnvironment } from "../environment.js";
 
 const MAGIC = 0x4c475742; // "BWGL" LE
 const OP_RESIZE = 1;
@@ -67,6 +68,7 @@ function createGpuState(canvas, gl, onContextEvent) {
     currentProgram: null,
     currentFbo: 0,
     emptyVAO: null,
+    assetGeneration: 0,
   };
   resetObjects(st);
   canvas.addEventListener("webglcontextlost", (e) => {
@@ -79,6 +81,7 @@ function createGpuState(canvas, gl, onContextEvent) {
     st.currentProgram = null;
     st.currentFbo = 0;
     st.emptyVAO = null;
+    st.assetGeneration++;
     st.onContextEvent?.(true);
   });
   canvas.addEventListener("webglcontextrestored", () => {
@@ -103,6 +106,8 @@ function resetObjects(st) {
     st.gl.enable(st.gl.DEPTH_TEST);
     st.gl.depthFunc(st.gl.LEQUAL);
   }
+  st.assetGeneration++;
+  if (st.canvas.id === "world") void loadEnvironment(st);
 }
 
 function compileShader(gl, type, src) {

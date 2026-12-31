@@ -34,6 +34,7 @@ pub struct State {
     pub reduced: bool = false
     pub soft_lights: Option<bool> = .None
     pub ready: bool = false
+    pub environment_ready: bool = false
     pub raf_pending: bool = false
     pub gpu_lost: bool = false
     pub locked: bool = false
@@ -405,7 +406,13 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         sound(s, mut cmds); return true
     } else if kind == HOST_GPU_CONTEXT_LOST.to_u32() {
         s.gpu_lost = payload != "0"; s.ready = false
+        s.environment_ready = false
         if s.gpu_lost { pause(mut s, mut cmds) } else { paint(mut s, mut cmds); wake(mut s, mut cmds) }
+        return true
+    } else if kind == HOST_ENVIRONMENT.to_u32() {
+        s.environment_ready = payload.is_empty()
+        if !s.environment_ready { s.error = payload.clone() }
+        paint(mut s, mut cmds)
         return true
     } else if kind == HOST_POINTER.to_u32() {
         let msg: Msg = match req {

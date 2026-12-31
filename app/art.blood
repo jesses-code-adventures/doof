@@ -71,6 +71,10 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     g.uniform_2f("u_look", s.yaw, s.pitch)
     g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
     g.uniform_1f("u_cloudTime", s.cloud_time)
+    g.uniform_1i("u_environmentReady", if s.environment_ready { 1 } else { 0 })
+    g.bind_texture(3u32, 100u32, "u_materials")
+    g.bind_texture(4u32, 101u32, "u_sky")
+    g.bind_texture(5u32, 102u32, "u_grade")
     // A uniform keeps the driver from inlining four copies of the scene shader.
     g.uniform_1i("u_normalSamples", 4)
     g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
@@ -179,6 +183,8 @@ uniform vec2 u_resolution, u_look;
 uniform vec3 u_eye;
 uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage, u_videoAspect;
 uniform sampler2D u_video, u_far;
+uniform sampler2D u_materials,u_sky,u_grade;
+uniform int u_environmentReady;
 uniform vec4 u_speaker;
 uniform int u_stageCount, u_pathCount, u_normalSamples;
 const int u_nearPass=NEAR_PASS;
@@ -194,11 +200,23 @@ uniform vec2 u_treeOrigin;
 flat in vec3 v_joints[11],v_beatBasis;
 #endif
 "#
-    let functions = r#"const vec3 fogColor = vec3(.035,.075,.088);
+    let functions = r#"const vec3 fogColor = vec3(.012,.025,.035);
 float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p) {
     vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+vec4 materialTile(float tile,vec2 uv) {
+    vec2 at=vec2((tile+clamp(fract(uv.x),.004,.996))/8.,clamp(fract(uv.y),.004,.996));
+    return textureGrad(u_materials,at,dFdx(uv)/vec2(8,1),dFdy(uv)/vec2(8,1));
+}
+vec3 displayColor(vec3 linear) {
+    if(u_environmentReady==0) return pow(max(1.-exp(-linear*1.3),vec3(0)),vec3(.78));
+    vec3 at=clamp((log2(max(linear*.65,vec3(.000001)))+12.)/16.,0.,1.)*31.;
+    float blue=floor(at.b);
+    vec3 a=textureLod(u_grade,vec2(at.r+blue*32.+.5,at.g+.5)/vec2(1024,32),0.).rgb;
+    vec3 b=textureLod(u_grade,vec2(at.r+min(blue+1.,31.)*32.+.5,at.g+.5)/vec2(1024,32),0.).rgb;
+    return mix(a,b,fract(at.b));
 }
 vec3 palette(float i) { return .58+.35*cos(vec3(.3,2.2,4.4)+i*1.61); }
 float box(vec3 p, vec3 b) {
@@ -662,9 +680,20 @@ vec2 scene(vec3 p,vec3 c) {
 
 vec3 sky(vec3 rd) {
     vec3 col=mix(vec3(.008,.017,.035),vec3(.065,.12,.14),exp(-max(rd.y,0.)*5.));
+    if(u_environmentReady==1) {
+        vec2 skyUV=vec2(.5-atan(rd.x,rd.z)/6.2831853,acos(clamp(rd.y,-1.,1.))/3.14159265);
+        vec3 physical=texture(u_sky,skyUV).rgb;
+        col=vec3(.003,.006,.013)+physical*physical*.32;
+    }
     vec3 moonDir=normalize(vec3(-.45,.48,-.8));
     float moon=dot(rd,moonDir);
-    col+=vec3(.57,.71,.76)*smoothstep(.9995,.99975,moon);
+    vec3 moonSurface=vec3(.57,.71,.76);
+    if(u_environmentReady==1 && moon>.9994) {
+        vec3 right=normalize(cross(moonDir,vec3(0,1,0))),up=cross(right,moonDir);
+        vec2 moonUV=vec2(dot(rd,right),dot(rd,up))/.063+.5;
+        moonSurface=materialTile(5.,moonUV).rgb*vec3(.95,1.05,1.17);
+    }
+    col+=moonSurface*smoothstep(.9995,.99975,moon);
     col+=vec3(.08,.13,.17)*pow(max(moon,0.),45.);
     vec2 stars=vec2(atan(rd.x,rd.z),asin(clamp(rd.y,-1.,1.)))*320.;
     vec2 id=floor(stars);
@@ -675,10 +704,12 @@ vec3 sky(vec3 rd) {
     col+=vec3(.025,.028,.045)*band*noise(rd.xz*30.);
     if(rd.y>.03) {
         vec2 cloudUV=rd.xz/max(rd.y,.09)*1.1+vec2(u_cloudTime*.015,u_cloudTime*.004);
-        float cloud=noise(cloudUV*.65)*.57+noise(cloudUV*1.4+u_cloudTime*vec2(.003,-.002))*.28+noise(cloudUV*3.2)*.15;
+        float cloud=u_environmentReady==1
+            ? materialTile(7.,cloudUV*.13).r*.65+materialTile(7.,cloudUV*.29+u_cloudTime*.0002).g*.35
+            : noise(cloudUV*.65)*.57+noise(cloudUV*1.4+u_cloudTime*vec2(.003,-.002))*.28+noise(cloudUV*3.2)*.15;
         float cover=smoothstep(.42,.76,cloud)*smoothstep(.03,.25,rd.y);
         vec3 cloudColor=vec3(.065,.085,.11)+vec3(.045,.055,.065)*pow(max(moon,0.),8.);
-        col=mix(col,cloudColor,cover*.78);
+        col=mix(col,cloudColor,cover*(u_environmentReady==1?.45:.78));
     }
     return col;
 }
@@ -705,6 +736,7 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     } else if(mat<1.5) {
         float earth=noise(p.xz*1.3);
         color=mix(vec3(.06,.075,.05),vec3(.21,.19,.12),earth);
+        if(u_environmentReady==1) color=materialTile(3.,p.xz*.28).rgb;
         float path=pathDistance(trailAt(p.xz));
         if(c.z>=0.) path=min(path,max(length(a.xz)-10.,0.));
         color=mix(vec3(.23,.20,.15),color,smoothstep(1.,2.6,path));
@@ -712,6 +744,7 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     } else if(mat<2.5) {
         float bark=sin(p.y*1.4+noise(p.xz*12.)*8.);
         color=mix(vec3(.15,.18,.16),vec3(.51,.49,.4),bark*.5+.5);
+        if(u_environmentReady==1) color=materialTile(mat>2.25?1.:0.,vec2(p.x*.7+p.z*.43,p.y*.17)).rgb;
         if(mat>2.35) color=mix(vec3(.22,.23,.18),vec3(.4,.41,.33),bark*.5+.5);
         else if(mat>2.25) {
             float layers=.5+.5*sin(p.y*9.+noise(p.xz*14.)*5.);
@@ -725,9 +758,11 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
         else if(mat>3.05) color=vec3(.13,.18,.075);
         color*=.65+.35*noise(p.xz*(p.y<1.7?14.:3.));
     }
-    else if(mat<4.5) color=vec3(.24,.16,.085)*( .75+.25*sin(p.x*8.+p.y*1.5));
+    else if(mat<4.5) color=u_environmentReady==1?materialTile(2.,vec2(p.x*.2+p.z*.2,p.y*.6)).rgb:
+        vec3(.24,.16,.085)*(.75+.25*sin(p.x*8.+p.y*1.5));
     else if(mat<5.5) {
         color=mix(vec3(.5,.34,.22),lightColor(c.z,0.),.35);
+        if(u_environmentReady==1) color=mix(materialTile(4.,a.xz*.3).rgb,lightColor(c.z,0.),.22);
         color*=.92+.08*noise(a.xz*35.);
     } else if(mat<6.5) {
         color=vec3(.035,.041,.042);
@@ -836,8 +871,7 @@ vec3 finishColor(vec3 col,vec2 uv) {
     vec2 drift=vec2(sin(u_time*.15+hash(mi)*30.),cos(u_time*.12+hash(mi+2.)*20.))*.2;
     float mote=smoothstep(.045,0.,length(fract(motes)-.5+drift));
     col+=vec3(.35,.44,.25)*mote*step(.987,hash(mi))*smoothstep(.75,.25,uv.y)*.4;
-    col=1.-exp(-col*1.3);
-    col=pow(max(col,vec3(0)),vec3(.78));
+    col=displayColor(col);
     return col*(1.-.22*dot(uv-.5,uv-.5));
 }"#
     "$header\n$pose\n$functions"

@@ -159,7 +159,8 @@ class Deployment(unittest.TestCase):
         (dist / "index.html").write_text('<script type="module" src="/platform.js"></script>')
         (dist / "platform.js").write_text('import { bridge } from "./bridge.js"; import("./runtime/net.js");')
         (dist / "bridge.js").write_text('import "./runtime/gpu.js"; export const bridge = 1;')
-        (dist / "runtime/gpu.js").write_text('export const gpu = 1;')
+        (dist / "runtime/gpu.js").write_text('export const gpu = new URL("./texture.bin", import.meta.url);')
+        (dist / "runtime/texture.bin").write_bytes(b"baked-asset")
         (dist / "runtime/net.js").write_text('export const net = 1;')
         objects = deploy.package_release(dist, out)
         keys = {Path(obj["key"]).name: obj["key"] for obj in objects}
@@ -168,6 +169,7 @@ class Deployment(unittest.TestCase):
         self.assertIn(f'from "/{keys["bridge.js"]}"', platform)
         self.assertIn(f'import("/{keys["net.js"]}")', platform)
         self.assertIn(f'import "/{keys["gpu.js"]}"', bridge)
+        self.assertIn(f'new URL("/{keys["texture.bin"]}", import.meta.url)', (out / keys["gpu.js"]).read_text())
         self.assertIn(f'/{keys["platform.js"]}', (out / "index.html").read_text())
         for obj in objects:
             self.assertEqual(deploy.digest(out / obj["key"]), obj["key"].split("/")[1])
