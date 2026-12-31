@@ -10,13 +10,13 @@ pub fn step_render_scale(mut s: State, dt_ms: f32) {
     s.render_elapsed += dt_ms / 1000.0
     if s.render_elapsed < 0.75 { return }
     s.render_elapsed = 0.0
-    // Drop quickly below 40 fps; recover slowly with headroom to avoid oscillation.
-    if s.fps > 0.0 && s.fps < 40.0 {
-        s.render_scale *= std.f32.sqrt(std.f32.max(0.5, s.fps / 45.0))
-    } else if s.fps > 55.0 {
-        s.render_scale *= 1.03
+    // Protect frame cadence instead of spending all recovered headroom on distant pixels.
+    if s.fps > 0.0 && s.fps < 55.0 {
+        s.render_scale *= std.f32.sqrt(std.f32.max(0.5, s.fps / 60.0))
+    } else if s.fps > 59.0 {
+        s.render_scale *= 1.01
     }
-    s.render_scale = std.f32.max(0.3, std.f32.min(1.0, s.render_scale))
+    s.render_scale = std.f32.max(0.5, std.f32.min(1.0, s.render_scale))
 }
 
 pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
@@ -605,6 +605,8 @@ vec2 stageShape(vec3 a,float id,float style) {
 
 // 1–10: world/video; 11–16: tops, skin, prop glow, boots/hair, trousers, outer layers.
 vec2 scene(vec3 p,vec3 c) {
+    // Above all geometry, preserve the 3 m step and glow weight without searching the forest.
+    if(p.y>23.) return vec2(4.,1.);
     vec2 hit=vec2(p.y,1.);
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
@@ -783,41 +785,60 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     return color*illumination;
 }
 
+float atmosphereSlot=-2.;
+vec3 atmosphereMusic,atmosphereTint,beamDirs[2],beamColors[2],lamps[2];
 vec3 atmosphere(vec3 a,float slot) {
-    vec3 m=music(slot);
-    float id=stageId(slot);
-    vec3 tint=lightColor(slot,0.);
-    vec4 rhythm=u_rhythm[int(slot)];
+    // Beam direction, palette and lamp hashes only change when the ray enters another stage cell.
+    if(slot!=atmosphereSlot) {
+        atmosphereSlot=slot;
+        atmosphereMusic=music(slot); atmosphereTint=lightColor(slot,0.);
+        vec3 m=atmosphereMusic;
+        vec4 rhythm=u_rhythm[int(slot)];
+        for(int i=0;i<2;i++) {
+            float side=i==0?-1.:1.;
+            lamps[i]=lampPosition(vec3(side,0,0),stageId(slot));
+            beamDirs[i]=normalize(vec3(side*(.12+.4*m.y*u_motion)+rhythm.z,.2+.5*m.z*u_motion,1.));
+            beamColors[i]=lightColor(slot,side*.65)*(.004+m.x*.045+m.y*.015)*(1.+rhythm.y*side*.55);
+        }
+    }
+    vec3 m=atmosphereMusic,tint=atmosphereTint;
     float pool=exp(-length(a.xz)*.12)*exp(-abs(a.y-1.)*.65);
     vec3 glow=tint*pool*(.002+m.x*.009);
-    vec3 l=a-lampPosition(a,id);
+    vec3 l=a-lamps[a.x<0.?0:1];
     glow+=vec3(1.,.44,.12)*.012/(.4+dot(l,l)*dot(l,l));
     for(int i=0;i<2;i++) {
         float side=i==0?-1.:1.;
         vec3 source=vec3(side*4.5,4.7,-1.4);
-        vec3 dir=normalize(vec3(side*(.12+.4*m.y*u_motion)+rhythm.z,.2+.5*m.z*u_motion,1.));
+        vec3 dir=beamDirs[i];
         vec3 rel=a-source;
         float travel=dot(rel,dir), radial=length(rel-dir*travel);
         float beamT=max(travel,0.);
         float cone=1.-smoothstep(.09+beamT*.065,.15+beamT*.13,radial);
         float fade=smoothstep(0.,1.,travel)*exp(-max(travel,0.)*.06);
-        glow+=lightColor(slot,side*.65)*cone*fade*(.004+m.x*.045+m.y*.015)*(1.+rhythm.y*side*.55);
+        glow+=beamColors[i]*cone*fade;
     }
     return glow;
 }
 
 float distantBlend(float metres) { return smoothstep(10.,14.,metres); }
 float surfaceCode(float metres,float material) {
-    return floor(min(metres,63.5)*2.)+(material<1.5?0.:128.);
+    // Reserve 255 for sky so its moon, stars and clouds can be shaded at full resolution.
+    return floor(min(metres,63.)*2.)+(material<1.5?0.:128.);
 }
 vec2 surfaceInfo(float alpha) {
     float code=floor(alpha*255.+.5);
+    if(code==255.) return vec2(64.,0.);
     return vec2(mod(code,128.)*.5,code<128.?1.:0.);
 }
-vec3 distantColor(vec2 uv) {
-    vec2 offset=.5/vec2(textureSize(u_far,0));
-    return .25*(texture(u_far,uv+offset).rgb+texture(u_far,uv-offset).rgb+
-        texture(u_far,uv+vec2(offset.x,-offset.y)).rgb+texture(u_far,uv+vec2(-offset.x,offset.y)).rgb);
+vec3 finishColor(vec3 col,vec2 uv) {
+    vec2 motes=uv*vec2(75.,45.);
+    vec2 mi=floor(motes);
+    vec2 drift=vec2(sin(u_time*.15+hash(mi)*30.),cos(u_time*.12+hash(mi+2.)*20.))*.2;
+    float mote=smoothstep(.045,0.,length(fract(motes)-.5+drift));
+    col+=vec3(.35,.44,.25)*mote*step(.987,hash(mi))*smoothstep(.75,.25,uv.y)*.4;
+    col=1.-exp(-col*1.3);
+    col=pow(max(col,vec3(0)),vec3(.78));
+    return col*(1.-.22*dot(uv-.5,uv-.5));
 }"#
     "$header\n$pose\n$functions"
 }
@@ -827,32 +848,6 @@ pub fn shader(near: bool) -> str {
     let body = shader_library()
     let main = r#"void main() {
     gl_FragDepth=1.;
-    vec4 distant=vec4(0);
-    float start=.03;
-    float stop=125.;
-    bool groundOnly=false;
-    if(u_nearPass==1) {
-        distant=texture(u_far,v_uv);
-        ivec2 size=textureSize(u_far,0),pixel=ivec2(floor(v_uv*vec2(size)-.5));
-        float nearest=64.,farthest=-1.;
-        groundOnly=true;
-        for(int y=0;y<=1;y++) for(int x=0;x<=1;x++) {
-            vec4 coarse=texelFetch(u_far,clamp(pixel+ivec2(x,y),ivec2(0),size-1),0);
-            vec2 info=surfaceInfo(coarse.a);
-            float depth=info.x;
-            groundOnly=groundOnly && info.y>.5;
-            nearest=min(nearest,depth);
-            if(depth>farthest) { farthest=depth; distant=coarse; }
-        }
-        if(nearest>16.) {
-            gl_FragDepth=farthest>=63.5?1.:(farthest+.5)/125.;
-            fragColor=vec4(distantColor(v_uv),1.); return;
-        }
-        // shortcut: isolated subpixel props can escape coarse depth; use conservative coverage if they disappear.
-        start=max(.03,nearest-.5);
-        stop=min(14.,nearest+1.);
-        if(groundOnly) distant=texture(u_far,v_uv);
-    }
     vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
     vec3 rd=normalize(vec3(uv*.68,-1.));
     float cp=cos(u_look.y),sp=sin(u_look.y);
@@ -860,12 +855,47 @@ pub fn shader(near: bool) -> str {
     float cy=cos(u_look.x),sy=sin(u_look.x);
     rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
     vec3 ro=u_eye;
+    vec4 distant=vec4(0);
+    vec3 distantColor=vec3(0);
+    float start=.03;
+    float stop=125.;
+    bool groundOnly=false;
+    if(u_nearPass==1) {
+        ivec2 size=textureSize(u_far,0),pixel=ivec2(floor(v_uv*vec2(size)-.5));
+        vec2 fraction=fract(v_uv*vec2(size)-.5);
+        vec3 skyGlow=vec3(0);
+        float skyWeight=0.;
+        float nearest=64.,farthest=-1.;
+        groundOnly=true;
+        for(int y=0;y<=1;y++) for(int x=0;x<=1;x++) {
+            vec4 coarse=texelFetch(u_far,clamp(pixel+ivec2(x,y),ivec2(0),size-1),0);
+            vec2 weights=mix(1.-fraction,fraction,vec2(x,y));
+            float weight=weights.x*weights.y;
+            if(coarse.a==1.) {
+                skyGlow+=-log(max(vec3(.00001),1.-coarse.rgb))/4.*weight;
+                skyWeight+=weight;
+            } else distantColor+=coarse.rgb*weight;
+            vec2 info=surfaceInfo(coarse.a);
+            float depth=info.x;
+            groundOnly=groundOnly && info.y>.5;
+            nearest=min(nearest,depth);
+            if(depth>farthest) { farthest=depth; distant=coarse; }
+        }
+        if(skyWeight>0.) distantColor+=finishColor(sky(rd)+skyGlow/skyWeight,v_uv)*skyWeight;
+        if(nearest>16.) {
+            gl_FragDepth=farthest>=63.?1.:(farthest+.5)/125.;
+            fragColor=vec4(distantColor,1.); return;
+        }
+        // shortcut: isolated subpixel props can escape coarse depth; use conservative coverage if they disappear.
+        start=max(.03,nearest-.5);
+        stop=min(14.,nearest+1.);
+    }
     if(groundOnly && rd.y<0.) {
         float metres=-ro.y/rd.y;
         vec3 ground=ro+rd*metres;
         // Lighting varies slowly across bare ground; only its fine grain needs another sample.
         float grain=(.8+.2*noise(ground.xz*35.))/.9;
-        vec3 col=distantColor(v_uv)*mix(grain,1.,distantBlend(metres));
+        vec3 col=distantColor*mix(grain,1.,distantBlend(metres));
         fragColor=vec4(col,1);
         gl_FragDepth=min(metres/125.,1.);
         return;
@@ -902,8 +932,8 @@ pub fn shader(near: bool) -> str {
     }
     if(u_nearPass==1 && !found) {
         float depth=surfaceInfo(distant.a).x;
-        gl_FragDepth=depth>=63.5?1.:(depth+.5)/125.;
-        fragColor=vec4(distant.rgb,1.); return;
+        gl_FragDepth=depth>=63.?1.:(depth+.5)/125.;
+        fragColor=vec4(distantColor,1.); return;
     }
     vec3 col;
     if(found) {
@@ -926,19 +956,12 @@ pub fn shader(near: bool) -> str {
             col=mix(col,fogColor+vec3(.015,.025,.025)*noise(p.xz*.04+u_time*.009),fog);
         }
     } else {
-        col=sky(rd);
+        // The coarse pass stores only atmospheric light; the near pass supplies a sharp sky.
+        fragColor=vec4(1.-exp(-glow*4.),1.); return;
     }
     col+=glow;
-    // Drifting motes in the near field.
-    vec2 motes=v_uv*vec2(75.,45.);
-    vec2 mi=floor(motes);
-    vec2 drift=vec2(sin(u_time*.15+hash(mi)*30.),cos(u_time*.12+hash(mi+2.)*20.))*.2;
-    float mote=smoothstep(.045,0.,length(fract(motes)-.5+drift));
-    col+=vec3(.35,.44,.25)*mote*step(.987,hash(mi))*smoothstep(.75,.25,v_uv.y)*.4;
-    col=1.-exp(-col*1.3);
-    col=pow(max(col,vec3(0)),vec3(.78));
-    col*=1.-.22*dot(v_uv-.5,v_uv-.5);
-    if(u_nearPass==1) col=mix(col,distantColor(v_uv),distantBlend(t));
+    col=finishColor(col,v_uv);
+    if(u_nearPass==1) col=mix(col,distantColor,distantBlend(t));
     fragColor=vec4(col,u_nearPass==1?1.:found?surfaceCode(t,mat)/255.:1.);
     gl_FragDepth=found?min(t/125.,1.):1.;
 }"#

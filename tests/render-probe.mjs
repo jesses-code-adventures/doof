@@ -144,6 +144,69 @@ export function actorRenderProbe() {
   }
 }
 
+// Exercise the production compositing shader, not a copy of its sky functions.
+export function skyRenderProbe() {
+  const gl = world.getContext("webgl2"), program = window.__nearProgram;
+  const saved = {
+    program: gl.getParameter(gl.CURRENT_PROGRAM), fbo: gl.getParameter(gl.FRAMEBUFFER_BINDING),
+    viewport: gl.getParameter(gl.VIEWPORT), vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+    active: gl.getParameter(gl.ACTIVE_TEXTURE), blend: gl.isEnabled(gl.BLEND),
+  };
+  const names = ["u_resolution", "u_look", "u_cloudTime", "u_far"];
+  const uniforms = names.map(name => gl.getUniform(program, gl.getUniformLocation(program, name)));
+  const fbo = gl.createFramebuffer(), target = gl.createTexture(), far = gl.createTexture(), vao = gl.createVertexArray();
+  gl.activeTexture(gl.TEXTURE0 + 6);
+  const binding = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  try {
+    gl.bindTexture(gl.TEXTURE_2D, target);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+    gl.bindTexture(gl.TEXTURE_2D, far);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.useProgram(program); gl.bindVertexArray(vao); gl.viewport(0, 0, 128, 128); gl.disable(gl.BLEND);
+    gl.uniform2f(gl.getUniformLocation(program, "u_resolution"), 128, 128);
+    gl.uniform2f(gl.getUniformLocation(program, "u_look"), -.512, -.482);
+    gl.uniform1i(gl.getUniformLocation(program, "u_far"), 6);
+    const draw = (size, color = [0, 0, 0, 255], time = 0) => {
+      const pixels = new Uint8Array(size * size * 4);
+      for (let i = 0; i < pixels.length; i += 4) pixels.set(color, i);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const result = new Uint8Array(128 * 128 * 4);
+      gl.readPixels(0, 0, 128, 128, gl.RGBA, gl.UNSIGNED_BYTE, result);
+      return result;
+    };
+    const coarse = draw(4), fine = draw(128), clouds = draw(4, undefined, 180);
+    const solid = draw(4, [30, 60, 90, 254]);
+    const glow = draw(4, [30, 0, 0, 255]);
+    return {
+      resolutionIndependent: coarse.every((v, i) => Math.abs(v - fine[i]) <= 1),
+      moonVisible: coarse.some((v, i) => i % 4 === 0 && v > 80),
+      cloudsMove: coarse.some((v, i) => v !== clouds[i]),
+      distantSolidsAreNotSky: solid.every((v, i) => v === [30, 60, 90, 255][i % 4]),
+      atmosphericGlowPreserved: coarse.some((v, i) => i % 4 === 0 && glow[i] > v + 2),
+      noGlErrors: gl.getError() === 0,
+    };
+  } finally {
+    gl.useProgram(program);
+    gl.uniform2fv(gl.getUniformLocation(program, names[0]), uniforms[0]);
+    gl.uniform2fv(gl.getUniformLocation(program, names[1]), uniforms[1]);
+    gl.uniform1f(gl.getUniformLocation(program, names[2]), uniforms[2]);
+    gl.uniform1i(gl.getUniformLocation(program, names[3]), uniforms[3]);
+    gl.bindTexture(gl.TEXTURE_2D, binding); gl.activeTexture(saved.active);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, saved.fbo); gl.bindVertexArray(saved.vao); gl.viewport(...saved.viewport);
+    if (saved.blend) gl.enable(gl.BLEND);
+    gl.useProgram(saved.program);
+    gl.deleteFramebuffer(fbo); gl.deleteTexture(target); gl.deleteTexture(far); gl.deleteVertexArray(vao);
+    window.__replayFrame();
+  }
+}
+
 // Run inside the browser to check the actual compiled scene geometry.
 export function renderProbe() {
   const gl = document.querySelector("#world").getContext("webgl2");
@@ -164,7 +227,18 @@ void main() {
     int i=int(gl_FragCoord.x);
     float center=u_speaker.x+u_speaker.y;
     bool pass=false;
-    if(i==7) {
+    if(i==8) {
+        pass=true;
+        for(int n=0;n<128;n++) {
+            float slot=float((n/16)%2);
+            vec3 p=vec3(-10.+float(n)*.17,2.+float(n%7),sin(float(n)*.07)*8.);
+            vec3 cached=atmosphere(p,slot);
+            atmosphereSlot=-2.;
+            pass=pass && distance(cached,atmosphere(p,slot))<.000001;
+            vec3 high=vec3(float(n%5)*5.-10.,23./1.3,float(n%7)*4.-12.);
+            pass=pass && stageShape(high,stageId(slot),float(n%3)).x*1.3>3.75;
+        }
+    } else if(i==7) {
         pass=abs(stageExit(vec2(0),vec2(1,0),0.)-10.)<.001 &&
              abs(stageExit(vec2(12,0),vec2(-1,0),1.)-2.)<.001 &&
              stageExit(vec2(0),vec2(-1,0),0.)>10000. && stageCell(vec2(12,0)).z==1.;
@@ -173,7 +247,9 @@ void main() {
         vec2 person=surfaceInfo(surfaceCode(10.,12.)/255.);
         vec2 far=surfaceInfo(surfaceCode(125.,1.)/255.);
         vec2 skyInfo=surfaceInfo(1.);
-        pass=ground==vec2(10,1) && person==vec2(10,0) && far==vec2(63.5,1) && skyInfo==vec2(63.5,0);
+        vec2 farSolid=surfaceInfo(surfaceCode(125.,4.)/255.);
+        pass=ground==vec2(10,1) && person==vec2(10,0) && far==vec2(63,1) &&
+             farSolid==vec2(63,0) && skyInfo==vec2(64,0);
     } else if(i==5) {
         pass=distantBlend(0.)==0. && distantBlend(10.)==0. &&
              abs(distantBlend(12.)-.5)<.001 && distantBlend(14.)==1. && distantBlend(50.)==1.;
@@ -392,6 +468,10 @@ void main() {
   gl.uniform1i(gl.getUniformLocation(program, "u_truckCount"), 1);
   gl.uniform4fv(gl.getUniformLocation(program, "u_trucks[0]"), [0, 0, 0, 0]);
   gl.uniform4fv(gl.getUniformLocation(program, "u_truckBasis[0]"), [1, 0, 0, 0]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_music[0]"), [0, .2, .4, .1, 1, .5, .3, .2]);
+  gl.uniform4fv(gl.getUniformLocation(program, "u_rhythm[0]"), [.2, .4, .1, 1, .5, .3, .2, 1]);
+  gl.uniform1f(gl.getUniformLocation(program, "u_reactive"), 1);
+  gl.uniform1f(gl.getUniformLocation(program, "u_motion"), 1);
   const draw = (time, videoStage) => {
     gl.uniform1f(gl.getUniformLocation(program, "u_cloudTime"), time);
     gl.uniform1f(gl.getUniformLocation(program, "u_videoStage"), videoStage);
@@ -422,9 +502,10 @@ void main() {
     nearDetailRange: start[5 * 4] === 255,
     surfaceDepth: start[6 * 4] === 255,
     stageCellExit: start[7 * 4] === 255,
+    cachedAtmosphereAndSkyBounds: start[8 * 4] === 255,
     truck: start[62 * 4] === 255,
     truckDetail: start[63 * 4] === 255,
-    cloudsChanged: later.slice(16, 64).some((v, i) => v !== start[i + 16]),
+    cloudsChanged: later.slice(9 * 4, 16 * 4).some((v, i) => v !== start[i + 9 * 4]),
     videoScreen: start[16 * 4] === 255 && noVideo[16 * 4] === 0 && noVideo[17 * 4] === 255,
     screenBits: [start[16 * 4], start[17 * 4], noVideo[16 * 4], noVideo[17 * 4]],
     geometry: Array.from(geometry),

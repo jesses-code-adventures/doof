@@ -53,7 +53,7 @@ pub struct State {
     pub nearby: u64 = 0u64
     pub metres: u64 = 18u64
     pub low_quality: bool = false
-    pub render_scale: f32 = 0.3
+    pub render_scale: f32 = 0.5
     pub render_elapsed: f32 = 0.0
     pub far_width: u32 = 0u32
     pub far_height: u32 = 0u32
@@ -181,7 +181,7 @@ pub fn on(mut s: State, move msg: Msg, ev: Event, mut cmds: web.Cmds<Msg>) -> bo
             sound(s, mut cmds)
         },
         .Quality => {
-            s.low_quality = !s.low_quality; s.render_scale = 0.3; s.render_elapsed = 0.0; s.fps = 0.0
+            s.low_quality = !s.low_quality; s.render_scale = 0.5; s.render_elapsed = 0.0; s.fps = 0.0
             paint(mut s, mut cmds)
         },
         .Lighting => { s.soft_lights = .Some(!gentle_lights(s)); paint(mut s, mut cmds) },

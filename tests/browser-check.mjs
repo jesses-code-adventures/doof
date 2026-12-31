@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderProbe, renderPerformance, actorRenderProbe } from "./render-probe.mjs";
+import { renderProbe, renderPerformance, actorRenderProbe, skyRenderProbe } from "./render-probe.mjs";
+import { investigateRendering } from "./performance-investigation.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
+const album = await (await fetch(`${baseURL}/album.json`)).json();
+const mediaCount = album.songs.filter(song => song.file || song.video).length;
 const profile = await mkdtemp(join(tmpdir(), "bush-browser-"));
 const child = Bun.spawn([
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -95,18 +98,25 @@ run: try {
     const raf=window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame=callback=>raf(time=>{__renderTimes.push(time);if(__renderTimes.length>300)__renderTimes.shift();callback(time)});
     const draw=WebGL2RenderingContext.prototype.drawArrays;
+    const viewport=WebGL2RenderingContext.prototype.viewport;
+    WebGL2RenderingContext.prototype.viewport=function(x,y,w,h){
+      if(w<this.canvas.width) window.__farViewport=[w,h];
+      return viewport.call(this,x,y,w,h);
+    };
     WebGL2RenderingContext.prototype.drawArrays=function(...args){
       if(__renderPasses.length<2){
         const p=this.getParameter(this.CURRENT_PROGRAM);
         const near=this.getAttachedShaders(p).some(s=>this.getShaderSource(s).includes("#define NEAR_PASS 1"));
         if(!near) window.__worldProgram=p;
+        else window.__nearProgram=p;
         __renderPasses.push({near:near?1:0,offscreen:!!this.getParameter(this.FRAMEBUFFER_BINDING),viewport:Array.from(this.getParameter(this.VIEWPORT)),canvas:[this.canvas.width,this.canvas.height]});
       }
       return draw.apply(this,args);
     };
     window.__worldUniform=name=>{
       const gl=world.getContext("webgl2"),p=window.__worldProgram;
-      return gl.getUniform(p,getLocation.call(gl,p,name));
+      const location=getLocation.call(gl,p,name);
+      return location ? gl.getUniform(p,location) : gl.getUniform(__nearProgram,getLocation.call(gl,__nearProgram,name));
     };
     const instanced=WebGL2RenderingContext.prototype.drawArraysInstanced;
     WebGL2RenderingContext.prototype.drawArraysInstanced=function(...args){
@@ -132,7 +142,12 @@ run: try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Page.navigate", { url: baseURL });
-   await wait("window.__media?.length === 6 && document.querySelector('[data-bw-hydrated=\"1\"]')");
+  try {
+    await wait(`window.__media?.length === ${mediaCount} && document.querySelector('[data-bw-hydrated="1"]')`);
+  } catch (error) {
+    console.log("boot diagnostics", await evaluate("({media:__media?.length,text:document.body.innerText.slice(-2000),islands:[...document.querySelectorAll('[data-bw-island]')].map(e=>e.outerHTML.slice(0,500))})"), logs);
+    throw error;
+  }
   let image;
   if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
@@ -144,6 +159,22 @@ run: try {
   assert.deepEqual(passes[1].viewport, [0, 0, ...passes[1].canvas], "nearby geometry must keep its own high-resolution pass");
   assert.ok(passes[1].canvas[0] > 900, "the nearby pass must not start at the old adaptive minimum");
   assert.ok(passes[0].viewport[2] < passes[1].viewport[2], "only the distant pass should use adaptive resolution");
+  if (process.env.DOOF_INVESTIGATE) {
+    await click("#enter");
+    await wait("__frames.at(-1)?.paused === false");
+    await click(".quiet-button");
+    await wait("document.querySelector('#pause-menu').open");
+    await evaluate("new Promise(r=>setTimeout(r,200))");
+    const investigation = await evaluate(`(${investigateRendering.toString()})()`);
+    for (const [name, png] of Object.entries(investigation.images)) {
+      await Bun.write(`target/investigation-${name}.png`, Buffer.from(png, "base64"));
+    }
+    delete investigation.images;
+    console.log("performance investigation", JSON.stringify(investigation, null, 2));
+    await Bun.write("target/performance-investigation.json", JSON.stringify(investigation, null, 2));
+    assert.equal(investigation.glError, 0);
+    break run;
+  }
   const performanceChecks = await evaluate(`(${renderPerformance.toString()})()`);
   console.log("render timing", performanceChecks);
   assert.equal(performanceChecks.glError, 0);
@@ -155,7 +186,7 @@ run: try {
     await evaluate("new Promise(r=>setTimeout(r,10000))");
     const cadence = await evaluate(`(() => {
       const times=__renderTimes.slice(-31);
-      return {canvas:[world.width,world.height],fps:1000*(times.length-1)/(times.at(-1)-times[0])};
+      return {canvas:[world.width,world.height],farViewport:__farViewport,fps:1000*(times.length-1)/(times.at(-1)-times[0])};
     })()`);
     console.log("near-detail cadence", cadence);
     image = await send("Page.captureScreenshot", { format: "png" });
@@ -170,6 +201,9 @@ run: try {
   }
   const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
   const actorChecks = await evaluate(`(${actorRenderProbe.toString()})()`);
+  const skyChecks = await evaluate(`(${skyRenderProbe.toString()})()`);
+  console.log("full-resolution sky", skyChecks);
+  assert.ok(Object.values(skyChecks).every(Boolean), "moon, clouds and atmospheric glow must survive coarse scenery without blurring");
   console.log("instanced people", actorChecks);
   assert.ok(Object.values(actorChecks).every(Boolean), "instanced people must animate, project correctly and respect scene depth");
   console.log("geometry/cloud probes", renderChecks);
@@ -190,12 +224,14 @@ run: try {
   assert.ok(renderChecks.nearDetailRange, "near detail must stay sharp through 10 m and blend smoothly to 14 m");
   assert.ok(renderChecks.surfaceDepth, "coarse depth must distinguish ground, solid objects, and sky without wrapping");
   assert.ok(renderChecks.stageCellExit, "cached stage cells must switch exactly at their Voronoi boundaries");
+  assert.ok(renderChecks.cachedAtmosphereAndSkyBounds, "cached beams must match fresh setup and sky skipping must stay above geometry");
   assert.ok(renderChecks.truck && renderChecks.truckDetail, "food trucks must render their body, awning, sign, and wheels");
   assert.ok(renderChecks.videoScreen);
   assert.ok(renderChecks.cloudsChanged);
   assert.equal(renderChecks.glError, 0);
   image = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/desktop.png", Buffer.from(image.data, "base64"));
+  if (process.env.DOOF_RENDER_ONLY) break run;
   await evaluate("__renderTimes=[]");
   await click("#enter");
   await wait("document.querySelector('.quiet-button') && window.__media.every(m => !m.paused && m.readyState >= 2 && m.currentTime > 0.3)");
@@ -385,7 +421,7 @@ run: try {
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await send("Page.navigate", { url: baseURL });
-   await wait("window.__media?.length === 6 && document.querySelector('[data-bw-hydrated=\"1\"]')");
+  await wait(`window.__media?.length === ${mediaCount} && document.querySelector('[data-bw-hydrated="1"]')`);
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false && document.querySelector('#joystick')");
   await wait("__actors[0]?.[6]>0");
@@ -406,7 +442,7 @@ run: try {
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: baseURL });
-   await wait("window.__media?.length === 6 && document.querySelector('[data-bw-hydrated=\"1\"]')");
+  await wait(`window.__media?.length === ${mediaCount} && document.querySelector('[data-bw-hydrated="1"]')`);
   await click("#enter");
   await wait("__frames.at(-1)?.paused === false");
   const key = async (code, down) => send("Input.dispatchKeyEvent", {

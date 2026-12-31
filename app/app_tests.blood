@@ -10,11 +10,19 @@ test "render scale backs off under load, recovers slowly, and respects pauses an
     for _ in 0..14u64 { step_render_scale(mut s, 50.0) }
     assert s.render_scale == 1.0
     for _ in 0..80u64 { step_render_scale(mut s, 50.0) }
-    assert s.render_scale == 0.3
+    assert s.render_scale == 0.5
     s.fps = 60.0; s.render_elapsed = 0.0
     for _ in 0..16u64 { step_render_scale(mut s, 50.0) }
-    assert s.render_scale > 0.3 && s.render_scale < 0.32
-    for _ in 0..800u64 { step_render_scale(mut s, 50.0) }
+    assert s.render_scale > 0.5 && s.render_scale < 0.52
+    s.fps = 56.0
+    let stable = s.render_scale
+    for _ in 0..16u64 { step_render_scale(mut s, 50.0) }
+    assert s.render_scale == stable
+    s.fps = 50.0
+    for _ in 0..16u64 { step_render_scale(mut s, 50.0) }
+    assert s.render_scale == 0.5
+    s.fps = 60.0
+    for _ in 0..1600u64 { step_render_scale(mut s, 50.0) }
     assert s.render_scale == 1.0
     s.fps = 10.0; s.paused = true
     for _ in 0..30u64 { step_render_scale(mut s, 50.0) }
