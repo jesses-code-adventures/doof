@@ -13,6 +13,7 @@ pub struct Roamer {
     pub seed: f32
     pub home_yaw: f32
     pub away_yaw: f32
+    pub campsite: Option<u64> = .None
 }
 
 @derive(Copy)
@@ -22,6 +23,7 @@ pub struct RoamerPose {
     pub stage: u64
     pub seed: f32
     pub walking: bool = false
+    pub seated: bool = false
 }
 
 @derive(Copy, web.Wire)
@@ -144,18 +146,23 @@ pub fn make_roamers(stages: [Stage], paths: [Trail], mut crowds: Vec<CrowdLayout
     out
 }
 
-pub fn roamer_wait(roamer: Roamer) -> f32 { 10.0 + roamer.seed * 14.0 }
+pub fn roamer_wait(roamer: Roamer) -> f32 {
+    if roamer.campsite is .Some(_) { 24.0 + roamer.seed * 24.0 } else { 10.0 + roamer.seed * 14.0 }
+}
 
 pub fn roamer_pose(roamer: Roamer, time: f32) -> RoamerPose {
     let wait = roamer_wait(roamer)
     let travel = roamer.length / WALK_SPEED
     let cycle = 2.0 * (wait + travel)
     let t = time + roamer.seed * 8.0
+    // Stagger camp visits so some chairs are occupied when the album opens.
+    if roamer.campsite is .Some(_) && roamer.away_person % 2u64 == 0u64 { t += wait + travel }
     t -= std.f32.floor(t / cycle) * cycle
     let pose = RoamerPose { pos: roamer.route[0], yaw: roamer.home_yaw, stage: roamer.home, seed: roamer.seed }
     if t < wait { return pose }
     if t >= wait + travel && t < 2.0 * wait + travel {
         pose.pos = roamer.route[roamer.route.len() - 1u64]; pose.yaw = roamer.away_yaw; pose.stage = roamer.away
+        pose.seated = roamer.campsite is .Some(_)
         return pose
     }
     let returning = t >= 2.0 * wait + travel

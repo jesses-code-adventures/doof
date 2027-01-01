@@ -195,6 +195,22 @@ The configured BPMs are **134, 100.0252, 135, 138, 78, 164** in album order. Col
 
 Four vans are parked beside the first few stages: **pies & sausage rolls**, **Nepalese curry**, **egg-and-bacon rolls**, and **cold beer**. Buying is free—no money. Walk up to a van, press **E** to buy, then **click** with the mouse captured, or use the HUD's eat/drink button. Your hand visibly holds the item: each bite removes food, and each sip lowers the beer and foam. Food has four bites; beer has five sips. Finished items disappear. The hand/item is a lightweight SVG overlay, not extra ray-marched geometry; dragging to look still works while holding it. The pie van alternates between a pie and a sausage roll. Trucks are stylized lit vans with a glowing sign; the beer van is stocked with drinks only.
 
+## Campsites
+
+Suitable gaps beside the trails between stages contain small campsites.
+Each has **4–7 tents, 1–3 parked cars and 2–4 camping chairs**, with tents
+outnumbering cars. The outer formation is oval, mostly facing inward, with
+one or two tents angled away. Layouts are seeded and repeatable; unsuitable
+spots are skipped rather than blocking stage clearings, trails or food vans.
+Trees and undergrowth leave the camp and its approach clear.
+
+Visitors reserve real stagefront places and individual chairs. They walk
+along the existing routes, branch into camp, sit at chair height, hang out,
+and return; some chairs are occupied from the start. Music/crowd motion keeps
+its existing pause behaviour. A central lantern lights the nearest camp.
+Tents and cars are solid scenery, not enterable interiors; chairs and moving
+NPCs remain nonblocking. Camp props render within 110 m and appear once the
+environment assets have loaded, without invisible colliders during loading.
 
 ## How the mix works
 
@@ -247,8 +263,9 @@ the live song/section palette; projected video remains untinted.
 - `app/world.blood`: config validation, stage layout, collision checks, attenuation, bass filtering.
 - `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.
 - `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.
+- `app/campsites.blood`: varied camp layouts, vegetation clearings, prop collision and reserved-chair visit routes; `app/roamers.blood` supplies the shared round-trip motion.
 - `app/app.blood`, `view.blood`, `exports.blood`: Blood state, movement, settings, blood-web views and WASM exports.
-- `app/art.blood`: procedural 3D fragment shader and blood-web GPU commands. No external 3D assets.
+- `app/art.blood`: procedural fallback, shared live lighting and blood-web GPU commands; `app/festival_art.blood` instances Blender stage, character and campsite meshes.
 - `app/people_art.blood`: bounded, instanced people rendering, cached animated skeletons, and shared scene depth.
 - `app/trucks.blood`, `app/food_view.blood`: free purchases, bite/sip state, and the held-item view.
 - `site/main.blood`: Blood static site build with blood-web's `web.build.Site`.
@@ -267,7 +284,7 @@ python3 -m unittest discover -s tests -p '*_test.py'
 
 With the local preview running, `bun tests/browser-check.mjs` checks shader geometry, actual instanced-person projection/animation/occlusion, style selection after moving between stages, video/fullscreen, audio, touch controls, and walking to all four vans to buy/consume every item in headless Chrome on macOS. Set `DOOF_URL=https://doof.soundsystems.dev` to test production instead. It requires Bun and Google Chrome; screenshots are written to `target/`. `DOOF_FOOD_ONLY=1` runs just the purchase/consume flow. `DOOF_PROFILE_ONLY=1` replays complete GPU frames at their actual resolutions and records initial/settled timings and live frame cadence in `target/render-performance.json`, using GPU timer queries when available.
 
-`DOOF_RENDER_ONLY=1` checks rendering without the media/input flows. `DOOF_INVESTIGATE=1` compares distant resolutions, diagnostic shader variants, and entrance/moon/forest/trail views with whole-frame GPU timers and screenshots. See [`docs/render-investigation.md`](docs/render-investigation.md) for measurements and limitations.
+`DOOF_RENDER_ONLY=1` checks rendering without the media/input flows. `DOOF_INVESTIGATE=1` compares distant resolutions, diagnostic shader variants, and entrance/moon/forest/trail/campsite views with whole-frame GPU timers and screenshots. See [`docs/render-investigation.md`](docs/render-investigation.md) for measurements and limitations.
 
 ## Current limits
 

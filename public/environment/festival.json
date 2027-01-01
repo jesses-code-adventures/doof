@@ -17,7 +17,10 @@
     "Black layers",
     "Poncho",
     "Shorts",
-    "Cape"
+    "Cape",
+    "Dome tent",
+    "Camper wagon",
+    "Camping chair"
   ],
   "ranges": [
     [
@@ -91,6 +94,18 @@
     [
       336939,
       8049
+    ],
+    [
+      344988,
+      8196
+    ],
+    [
+      353184,
+      6828
+    ],
+    [
+      360012,
+      1770
     ]
   ]
 }

@@ -59,14 +59,15 @@ for (const name of ["canopy", "canopy-normal"]) {
 const festival = decodeMesh(await readFile("public/environment/festival.bin"));
 const kit = JSON.parse(await readFile("public/environment/festival.json", "utf8"));
 const kitConstants = await readFile("app/festival_assets.blood", "utf8");
-assert.equal(kit.names.length, 18);
-assert.equal(kit.ranges.length, 18);
+assert.equal(kit.names.length, 21);
+assert.equal(kit.ranges.length, 21);
+assert.match(kitConstants,/FESTIVAL_MODELS: u64 = 21u64/);
 for (const [name, component] of [["FESTIVAL_STARTS",0],["FESTIVAL_COUNTS",1]]) {
   const values = kitConstants.match(new RegExp(`${name}: [^=]+ = (\\[[^\\]]+\\])`));
   assert.ok(values);
   assert.deepEqual(JSON.parse(values[1].replace(/u32/g,"")), kit.ranges.map(range=>range[component]));
 }
-for (let model=0; model<18; model++) {
+for (let model=0; model<kit.ranges.length; model++) {
   const [start,count]=kit.ranges[model];
   assert.ok(count>0 && count%3===0 && start+count<=festival.indices.length);
   const bones = new Set();
@@ -77,7 +78,7 @@ for (let model=0; model<18; model++) {
     assert.ok(Number.isInteger(festival.data[at+7]), "material tags must not interpolate between faces");
     bones.add(bone);
   }
-  if(model>=10) assert.deepEqual([...bones].sort((a,b)=>a-b),Array.from({length:12},(_,i)=>i+1), "every outfit must retain all moving body segments");
+  if(model>=10 && model<18) assert.deepEqual([...bones].sort((a,b)=>a-b),Array.from({length:12},(_,i)=>i+1), "every outfit must retain all moving body segments");
   else assert.deepEqual([...bones],[0]);
 }
 console.log("Environment checks passed: baked textures, both mesh exports, character bones and failed-load validation.");

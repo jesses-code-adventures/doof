@@ -55,8 +55,9 @@ blades, so closed-volume normal checks are not meaningful for that foliage.
 `tools/environment/blender_festival.py` authors a separate, marked
 `Doof festival kit` collection and saves `art/festival.blend`. It creates three
 stage styles, a video surface, reactive halo, ribbed paper lantern, four food
-vans with their existing menus, and eight audience outfits. The saved scene has
-stage, truck, audience, lantern and lighting inspection cameras. All geometry,
+vans with their existing menus, eight audience outfits, a dome tent, a camper
+wagon and a folding chair. The saved scene has stage, truck, audience,
+lantern, lighting and camping inspection cameras. All geometry,
 lettering and materials are generated locally; no third-party art or music is
 embedded. The script and editable Blender scene are both retained.
 
@@ -71,7 +72,7 @@ vegetation. Instead of UVs, floats 6–7 store bone and material IDs. Colour
 stores linear base RGB. Static parts have bone 0; character parts use bones
 1–12, reconstructed from the existing eleven animated audience joints
 (torso, head, thighs, shins, upper arms, forearms and feet). Normals follow
-the same deformation. `festival.json` names the 18 models, and generated
+the same deformation. `festival.json` names the 21 models, and generated
 `app/festival_assets.blood` stores their index ranges.
 
 Browser buffer 101 holds this export, separate from vegetation buffer 100.
@@ -79,11 +80,13 @@ Programs 8/9 draw static/animated instances into the same selected-detail
 colour/depth target. Music still drives the live lights, mist and halo;
 video remains a live texture, not a baked image. Spinner props retain their
 existing procedural animation. Character colours/patterns and skin tones
-remain seed-driven. Failed loading retains the procedural bodies and props.
+remain seed-driven. Failed loading retains the existing procedural bodies and
+stage props; camp props, chair visitors and their colliders wait for the
+environment assets rather than leaving invisible obstacles or floating people.
 The loader publishes readiness only after both mesh containers and all
 textures are uploaded, and restores them after context loss.
 
-The kit adds approximately 5.5 MB of uncompressed geometry before HTTP
+The kit adds approximately 6.0 MB of uncompressed geometry before HTTP
 compression. These are stylized, segmented character meshes, not a
 high-resolution blended-skin rig; animation behaviour and interactions stay
 unchanged. Lighting is live shader illumination, not a baked movie.
@@ -94,6 +97,15 @@ section overrides, the six lighting looks or the three crowd modes.
 Emissive rings retain the complementary palette accent while music changes
 brightness; power rolls off before filmic grading so loud passages do not
 bleach every ring to white.
+
+Models 18–20 are tent, car and chair; material tags 21–23 keep their fabric,
+paint and chair colours seed-driven rather than inheriting the canopy tint.
+The chair seat is 0.44 m high. Live pose mode 4 places the hips at 0.64 m,
+knees at 0.53 m and feet at 0.10 m; the same skeleton drives Blender meshes
+and the procedural actor fallback. Camps reuse the existing route/wait cycle
+and reserve individual chairs, not a separate teleporting crowd.
+Only the nearest camp lantern supplies an additional live light pool; distant
+lanterns remain emissive. This avoids an unbounded mobile light list.
 
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report

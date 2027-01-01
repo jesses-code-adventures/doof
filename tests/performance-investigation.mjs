@@ -216,6 +216,8 @@ export async function investigateRendering() {
         look: [Math.atan2(paths[2] - paths[0], paths[1] - paths[3]), -.05],
       },
     };
+    const camp=uniforms.find(u=>u.name==="u_campLight")?.values;
+    if(camp?.[3]>0) views.campsite={eye:[camp[0]+14,6,camp[1]+19],look:[Math.atan2(-14,19),.2]};
     for (const [name, camera] of Object.entries(views)) {
       view = camera;
       const timings = {};

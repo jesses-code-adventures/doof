@@ -1,0 +1,119 @@
+namespace bush
+
+test "campsites vary their cars and tents in mostly inward facing oval formations" {
+    let stages = layout(7u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let trucks = truck_layout(stages, paths, crowds)
+    let camps = campsite_layout(stages, paths, trucks)
+    assert camps.len() >= 2u64 && camps.len() <= paths.len()
+    let tents = Vec.filled<bool>(8u64, false)
+    let cars = Vec.filled<bool>(4u64, false)
+    for camp in camps {
+        assert camp.tents.len() >= 4u64 && camp.tents.len() <= 7u64
+        assert camp.cars.len() >= 1u64 && camp.cars.len() <= 3u64 && camp.tents.len() > camp.cars.len()
+        assert camp.chairs.len() >= 2u64 && camp.chairs.len() <= 4u64
+        tents[camp.tents.len()] = true; cars[camp.cars.len()] = true
+        let outliers = 0u64
+        for tent in camp.tents {
+            let d = distance(tent.pos, camp.center)
+            let dot = (std.f32.sin(tent.yaw) * (camp.center.x - tent.pos.x) - std.f32.cos(tent.yaw) * (camp.center.z - tent.pos.z)) / d
+            if dot < 0.95 { outliers += 1u64 }
+            assert d > camp.radius_z - 0.1 && d < camp.radius_x + 0.1
+            assert !walkable(tent.pos, stages, paths, camps)
+            assert walkable(tent.pos, stages, paths, camps, false)
+            for path in paths { assert trail_distance(tent.pos, path) >= 5.5 }
+            assert !vegetation_clear(tent.pos, stages, paths, camps)
+        }
+        assert outliers >= 1u64 && outliers <= 2u64
+        for car in camp.cars { assert !walkable(car.pos, stages, paths, camps) }
+        for chair in camp.chairs {
+            assert walkable(chair.pos, stages, paths, camps)
+            let yaw = facing(chair.pos, camp.center)
+            assert std.f32.abs(yaw - chair.yaw) < 0.001
+        }
+        assert walkable(camp.center, stages, paths, camps)
+        for step in 0..=40u64 {
+            let t = step.to_f32() / 40.0
+            let p = Point { x: camp.entry.x + (camp.center.x - camp.entry.x) * t,
+                            z: camp.entry.z + (camp.center.z - camp.entry.z) * t }
+            assert walkable(p, stages, paths, camps)
+        }
+    }
+    let nt = 0u64; let nc = 0u64
+    for seen in tents { if seen { nt += 1u64 } }
+    for seen in cars { if seen { nc += 1u64 } }
+    assert nt > 1u64 && nc > 1u64
+}
+
+test "camp visitors reserve a stage place and chair and walk both ways without teleporting" {
+    let stages = layout(7u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let original = make_roamers(stages, paths, mut crowds)
+    let trucks = truck_layout(stages, paths, crowds)
+    let camps = campsite_layout(stages, paths, trucks)
+    let visitors = camp_roamers(stages, paths, camps, mut crowds)
+    assert visitors.len() >= camps.len()
+    for i in 0..camps.len() {
+        let present = false
+        for visitor in visitors { if visitor.campsite == .Some(i) { present = true } }
+        assert present
+    }
+    let seated = 0u64
+    for visitor in visitors {
+        let .Some(camp) = visitor.campsite else { assert false; continue }
+        assert !crowd_present(crowds[visitor.home], visitor.home_person)
+        assert visitor.home_person < 24u64
+        assert visitor.away_person < camps[camp].chairs.len()
+        assert distance(visitor.route[visitor.route.len() - 1u64], camps[camp].chairs[visitor.away_person].pos) < 0.001
+        let total = 2.0 * (roamer_wait(visitor) + visitor.length / WALK_SPEED)
+        let previous = roamer_pose(visitor, 0.0)
+        if previous.seated { seated += 1u64 }
+        let saw_seat = false; let saw_home = false; let saw_walk = false
+        for step in 1u64..=800u64 {
+            let pose = roamer_pose(visitor, total * step.to_f32() / 800.0)
+            assert distance(pose.pos, previous.pos) <= WALK_SPEED * total / 800.0 + 0.02
+            assert walkable(pose.pos, stages, paths, camps)
+            assert crowd_walkable(pose.pos, stages, crowds)
+            if pose.seated { assert !pose.walking; saw_seat = true }
+            else if pose.walking { saw_walk = true }
+            else { saw_home = true }
+            previous = pose
+        }
+        assert saw_seat && saw_home && saw_walk
+    }
+    assert seated > 0u64
+    for visitor in original { assert visitor.campsite is .None }
+}
+
+test "camp placement is deterministic and needs a gap between stages" {
+    let empty: Vec<Stage> = []; let no_paths: Vec<Trail> = []; let trucks: Vec<Truck> = []
+    assert campsite_layout(empty, no_paths, trucks).is_empty()
+    assert campsite_layout(layout(1u64), no_paths, trucks).is_empty()
+    for count in [2u64, 6u64, 17u64] {
+        let stages = layout(count)
+        let paths = trails(stages)
+        let a = campsite_layout(stages, paths, trucks)
+        let b = campsite_layout(stages, paths, trucks)
+        assert a.len() > 0u64 && a.len() == b.len()
+        for i in 0..a.len() {
+            assert distance(a[i].center, b[i].center) == 0.0
+            assert a[i].tents.len() == b[i].tents.len()
+        }
+    }
+}
+
+test "camp collision blocks entry but cannot trap someone inside a late loading prop" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"}]}"#)
+    assert !s.camps.is_empty()
+    let car = s.camps[0u64].cars[0u64]
+    s.environment_ready = true
+    s.pos = car.pos; s.yaw = car.yaw; s.forward = true
+    for _ in 0..20u64 { walk(mut s, 0.05) }
+    assert distance(s.pos, car.pos) > 2.65 && camp_walkable(s.pos, s.camps)
+    s.pos = Point { x: car.pos.x + std.f32.sin(car.yaw) * 3.2, z: car.pos.z - std.f32.cos(car.yaw) * 3.2 }
+    s.yaw = car.yaw + std.f32.PI
+    for _ in 0..20u64 { walk(mut s, 0.05) }
+    assert distance(s.pos, car.pos) >= 2.6 && camp_walkable(s.pos, s.camps)
+}

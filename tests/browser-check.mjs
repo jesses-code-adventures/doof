@@ -34,7 +34,7 @@ run: try {
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r) => socket.addEventListener("open", r, { once: true }));
   let seq = 0;
-  const pending = new Map(), logs = [];
+  const pending = new Map(), logs = [], requests = new Map(), assetFailures = [];
   socket.addEventListener("message", ({ data }) => {
     const msg = JSON.parse(data);
     if (msg.id) {
@@ -43,6 +43,10 @@ run: try {
       if (msg.error) call.reject(new Error(JSON.stringify(msg.error)));
       else call.resolve(msg.result);
     } else if (msg.method === "Runtime.exceptionThrown" || msg.method === "Runtime.consoleAPICalled") logs.push(msg);
+    else if (msg.method === "Network.requestWillBeSent" && msg.params.request.url.includes("/environment/"))
+      requests.set(msg.params.requestId, msg.params.request.url);
+    else if (msg.method === "Network.loadingFailed" && requests.get(msg.params.requestId)?.includes("/environment/"))
+      assetFailures.push({url:requests.get(msg.params.requestId),...msg.params});
   });
   const send = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -72,10 +76,11 @@ run: try {
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   };
   await send("Runtime.enable");
+  await send("Network.enable");
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[]; window.__renderPasses=[]; window.__actors=[];
-    window.__hostEvents = []; window.__gpuFrames = 0;
+    window.__hostEvents = []; window.__gpuFrames = 0; window.__campProps = {};
     document.addEventListener("input", e => {
       if(e.target.id !== "host-events") return;
       const m=JSON.parse(e.target.value);
@@ -141,6 +146,15 @@ run: try {
         if(source.includes("#define FESTIVAL_ACTOR 1")) window.__festivalActorProgram=p;
         else window.__festivalProgram=p;
         window.__festivalGeometry=geometry;
+        const model=this.getUniform(p,this.getUniformLocation(p,"u_model"));
+        if(model>=18 && !__campProps[model]) {
+          const old=this.getParameter(this.ARRAY_BUFFER_BINDING);
+          this.bindBuffer(this.ARRAY_BUFFER,this.getVertexAttrib(4,this.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
+          const data=new Float32Array(args[4]*8);
+          this.getBufferSubData(this.ARRAY_BUFFER,0,data);
+          this.bindBuffer(this.ARRAY_BUFFER,old);
+          __campProps[model]=Array.from({length:args[4]},(_,i)=>Array.from(data.slice(i*8,i*8+8)));
+        }
       } else if(!window.__environmentProgram) {
         window.__environmentProgram=p; window.__environmentGeometry=geometry;
       }
@@ -176,6 +190,14 @@ run: try {
   await wait("world.dataset.environment === 'ready' && __worldUniform('u_environmentReady') === 1");
   if (!process.env.DOOF_FOOD_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
+  const campsites = await evaluate(`(() => {
+    const tents=__campProps[18]||[],cars=__campProps[19]||[],chairs=__campProps[20]||[];
+    return {tents:tents.length,cars:cars.length,chairs:chairs.length,
+      seatedInChair:__actors.some(a=>a[5]===4 && chairs.some(c=>Math.hypot(a[0]-c[0],a[1]-c[1])<.01))};
+  })()`);
+  console.log("campsites", campsites);
+  assert.ok(campsites.tents>campsites.cars && campsites.cars>0 && campsites.chairs>0 && campsites.seatedInChair,
+    "real camp props and an NPC seated at a matching chair must appear in the production frame");
   const canvasDepth = await evaluate("(() => {const gl=world.getContext('webgl2');return {requested:gl.getContextAttributes().depth,bits:gl.getParameter(gl.DEPTH_BITS),enabled:gl.isEnabled(gl.DEPTH_TEST)}})()");
   assert.ok(canvasDepth.requested && canvasDepth.bits > 0 && canvasDepth.enabled,
     `the real canvas must have a depth buffer, not just the offscreen test target: ${JSON.stringify(canvasDepth)}`);
@@ -258,6 +280,7 @@ run: try {
   assert.ok(renderChecks.crowdPoses.every(Boolean), "all crowd modes, including seated people, must visibly animate");
   assert.ok(renderChecks.doofstick && renderChecks.dragonStaff && renderChecks.poi, "doofsticks, rotating dragon staffs, and poi must render");
   assert.ok(renderChecks.actorBounds, "tight actor bounds must contain seated, dancing, walking and performer poses");
+  assert.ok(renderChecks.campingChairPose, "chair sitters must keep their hips on the seat and their feet on the ground");
   assert.ok(renderChecks.noHandOrbs, "ordinary spectators and dragon-staff spinners must not hold poi balls");
   assert.ok(renderChecks.dancingFeet && renderChecks.walkingFeet, "dancing and walking feet must lift and step");
   assert.ok(renderChecks.outfits.every(Boolean), "all eight outfit archetypes must render valid, distinct clothing palettes");
@@ -593,7 +616,7 @@ run: try {
   try {
     await wait("__restoredContext && world.dataset.environment==='ready' && __environmentProgram && __canopyProgram && __festivalProgram && __festivalActorProgram && __postProgram && __worldUniform('u_environmentReady')===1");
   } catch (error) {
-    console.log("restore diagnostics", await evaluate("({restored:__restoredContext,environment:world.dataset.environment,trees:!!__environmentProgram,canopy:!!__canopyProgram,static:!!__festivalProgram,actors:!!__festivalActorProgram,post:!!__postProgram,lost:world.getContext('webgl2').isContextLost(),alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"), logs);
+    console.log("restore diagnostics", await evaluate("({restored:__restoredContext,environment:world.dataset.environment,trees:!!__environmentProgram,canopy:!!__canopyProgram,static:!!__festivalProgram,actors:!!__festivalActorProgram,post:!!__postProgram,lost:world.getContext('webgl2').isContextLost(),alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"), JSON.stringify({logs,assetFailures}));
     throw error;
   }
   await wait("document.querySelector('#pause-menu').open");

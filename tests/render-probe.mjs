@@ -400,7 +400,7 @@ void main() {
              personShape(point,0.,1.,1.,2).x>.1;
     } else if(i==48) {
         pass=true;
-        for(int role=0;role<3;role++) for(int mode=0;mode<4;mode++)
+        for(int role=0;role<3;role++) for(int mode=0;mode<5;mode++)
         for(int k=0;k<4;k++) for(int frame=0;frame<4;frame++) {
             float seed=float(k)*.25,phase=float(frame)*.25;
             vec3 joints[11],rhythm;
@@ -437,6 +437,13 @@ void main() {
              all(lessThanEqual(max(top,max(bottom,accent)),vec3(1)));
         if(kind==1 || kind==4 || kind==5) pass=pass && max(max(top.r,top.g),top.b)<.6;
         if(kind==2 || kind==3 || kind==7) pass=pass && distance(top,bottom)>.1;
+    } else if(i==60) {
+        vec3 joints[11],rhythm;
+        personPose(.2,4.,0.,0,joints,rhythm);
+        pass=abs(joints[0].y-.64)<.001 && joints[2].y>1.3 && joints[2].y<1.5;
+        for(int side=0;side<2;side++)
+            pass=pass && abs(joints[3+side].y-.10)<.001 && joints[5+side].y>.5 &&
+                 joints[3+side].z<-.4 && joints[9+side].y>.6;
     } else if(i==62) {
         vec2 body=truckShape(vec3(0,1.05,-.15));
         vec2 sign=truckShape(vec3(0,2.55,0));
@@ -510,6 +517,7 @@ void main() {
     dancingFeet: start[50 * 4] === 255,
     walkingFeet: start[51 * 4] === 255,
     outfits: Array.from({length:8},(_,i)=>start[(52+i)*4]===255),
+    campingChairPose: start[60*4]===255,
     nearDetailRange: start[5 * 4] === 255,
     surfaceDepth: start[6 * 4] === 255,
     stageCellExit: start[7 * 4] === 255,

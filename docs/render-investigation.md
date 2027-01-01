@@ -1,5 +1,45 @@
 # Environment quality and rendering costs
 
+## Campsite addition
+
+Seeded campsites fill suitable gaps beside inter-stage trails. They contain
+4–7 tents, 1–3 cars and 2–4 chairs, in oval formations with one or two tent
+heading outliers. Placement protects stage clearings, main trails, food vans,
+other camps and world bounds. Vegetation clears the camp ellipse and approach.
+Cars/tents have oriented collision footprints; chairs and visitors remain
+nonblocking. The three Blender models add roughly 0.49 MB to the existing
+indexed mesh export, with no new dependency or separate asset request.
+
+Camp visitors reuse the existing continuous route/wait cycle. Stagefront
+places and individual camp chairs are reserved, route corridors are checked,
+and some campers begin seated. Pose mode 4 keeps feet on the ground with hips
+on the 0.44 m chair seat. Nothing changes song clocks, stage palettes, free
+purchases or pause behaviour.
+
+62 Blood tests pass, including varied camp sizes/headings, clearance,
+determinism, world/prop collisions, chair reservation and continuous round
+trips. GPU/browser checks render all 21 festival models, check chair-height
+joints and seated motion, and match a real seated actor to a real chair
+instance. The full browser flow, context recovery and release checks pass.
+Camp colliders/visitors wait for successful asset loading; fresh GPU frames
+also invalidate the actor-buffer capacity even if no actors are nearby.
+Two forced-recovery runs hit a local asset `Failed to fetch` error before
+focused and complete reruns passed. Asset-failure diagnostics now include the
+failed request; no general fix for transient fetch failures is claimed.
+
+Final M1 Pro / ANGLE Metal live profile at 1200×750: **60 FPS**, 7.98 ms
+initial / 8.45 ms settled GPU time, distant target 676×423. A controlled camp
+overview measured about 6.08 ms at 0.5 distant scale and 13.02 ms at 1.0.
+These are separate runs, not isolated feature costs. Captures include
+`target/investigation-campsite-0.5.png`; authoring preview is
+`target/camping-blender.png`. The nearest camp lantern supplies live shading,
+not an unrestricted shadow-casting light set.
+
+Physical-phone and sustained thermal performance remain untested. Camps are
+scenery, not enterable tent/car interiors or player seating. NPCs follow
+precomputed routes rather than general pathfinding, and the existing nearest
+eight-roamer render limit still applies.
+
 ## January 2027: distant ground and Blender festival kit
 
 The reported black ground was a ray-march miss, not a texture turning black.

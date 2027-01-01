@@ -11,7 +11,9 @@ test "Blender stage styles keep one video surface or halo and two live lanterns"
     assert count == visible.len() * 32u64
     assert festival_instances(s, 3u64, visible, actors).len() == 0u64
     assert festival_instances(s, 4u64, visible, actors).len() == visible.len() * 32u64
-    assert festival_instances(s, 5u64, visible, actors).len() == visible.len() * 64u64
+    let lanterns = visible.len() * 64u64
+    for camp in s.camps { if distance(camp.center, s.pos) < 110.0 { lanterns += 32u64 } }
+    assert festival_instances(s, 5u64, visible, actors).len() == lanterns
     s.screen_stage = .Some(0u64)
     assert festival_instances(s, 3u64, visible, actors).len() == 32u64
     assert festival_instances(s, 4u64, visible, actors).len() == (visible.len() - 1u64) * 32u64

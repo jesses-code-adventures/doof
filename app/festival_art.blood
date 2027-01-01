@@ -25,6 +25,11 @@ pub fn festival_instances(s: State, model: u64, visible: Vec<u64>, actors: Vec<A
             }
         }
         if model == 5u64 {
+            for camp in s.camps {
+                if distance(camp.center, s.pos) < 110.0 {
+                    festival_instance(mut bytes, camp.center, 0.0, 0.8, [2.72, -1.0, 0.0, 0.0])
+                }
+            }
             for plant in s.plants {
                 if plant.model == 12u64 && distance(plant.pos, s.pos) < 100.0 {
                     festival_instance(mut bytes, plant.pos, 0.0, 2.4 / 3.4, [2.4, -1.0, plant.seed, 0.0])
@@ -36,10 +41,18 @@ pub fn festival_instances(s: State, model: u64, visible: Vec<u64>, actors: Vec<A
             if truck.kind != model - 6u64 || distance(truck.pos, s.pos) > 100.0 { continue }
             festival_instance(mut bytes, truck.pos, truck.yaw, 1.0, [0.0, -1.0, truck.kind.to_f32(), 0.0])
         }
-    } else {
+    } else if model < 18u64 {
         for actor in actors {
             if std.num.min(7u64, std.f32.floor(actor.seed * 8.0).to_u64()) != model - 10u64 { continue }
             festival_instance(mut bytes, actor.pos, actor.yaw, actor.scale, [actor.seed, actor.mode, actor.phase, actor.role.to_f32()])
+        }
+    } else {
+        for camp in s.camps {
+            let props = if model == 18u64 { camp.tents } else if model == 19u64 { camp.cars } else { camp.chairs }
+            for prop in props {
+                if distance(prop.pos, s.pos) > 110.0 { continue }
+                festival_instance(mut bytes, prop.pos, prop.yaw, 1.0, [0.0, -1.0, prop.seed, 0.0])
+            }
         }
     }
     bytes
@@ -49,11 +62,11 @@ pub fn draw_festival(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     if !s.environment_ready { return }
     let visible = visible_stages(s)
     let actors = actor_instances(s)
-    if fresh || s.festival_capacity.len() != 18u64 { s.festival_capacity = Vec.filled<u64>(18u64, 0u64) }
-    for model in 0..18u64 {
+    if fresh || s.festival_capacity.len() != FESTIVAL_MODELS { s.festival_capacity = Vec.filled<u64>(FESTIVAL_MODELS, 0u64) }
+    for model in 0..FESTIVAL_MODELS {
         let bytes = festival_instances(s, model, visible, actors)
         if bytes.len() == 0u64 { continue }
-        g.use_program(if model < 10u64 { 8u32 } else { 9u32 })
+        g.use_program(if model >= 10u64 && model < 18u64 { 9u32 } else { 8u32 })
         upload_scene(mut s, mut g, false)
         g.uniform_1i("u_model", model.to_i32())
         g.uniform_2f("u_pixels", s.near_width.to_f32(), s.near_height.to_f32())
@@ -165,6 +178,8 @@ void main() {
         base*=materialTileLod(2.,v_local.xz*.3+v_local.y*.2,level).rgb*2.;
     }
     if(mat==5.) base=canvasColor(v_world,cell.z);
+    if(mat==21. || mat==23.) base*=mix(vec3(.55),palette(v_data.z*11.),.8);
+    if(mat==22.) base=mix(base,palette(v_data.z*9.),.65);
 #endif
     vec3 col=base*surfaceLight(v_world,n,cell);
     bool video=mat==10.;

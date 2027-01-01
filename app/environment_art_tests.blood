@@ -34,11 +34,13 @@ test "environment loading repaints and a lost context invalidates asset readines
     assert !s.environment_ready
     let _ = notify(mut s, HOST_ENVIRONMENT.to_u32(), 0u32, "", mut cmds)
     assert s.environment_ready && s.ready
-    s.festival_capacity = Vec.filled<u64>(18u64, 4096u64)
+    s.festival_capacity = Vec.filled<u64>(FESTIVAL_MODELS, 4096u64)
+    s.actor_capacity = 4096u64
     let _ = notify(mut s, HOST_GPU_CONTEXT_LOST.to_u32(), 0u32, "1", mut cmds)
     assert !s.environment_ready && !s.ready && s.gpu_lost
     let _ = notify(mut s, HOST_GPU_CONTEXT_LOST.to_u32(), 0u32, "0", mut cmds)
     assert s.ready && !s.gpu_lost && s.festival_capacity.is_empty()
+    assert s.actor_capacity == 0u64
 }
 
 test "retina rendering respects a bounded pixel ratio and the selected pixel budget" {

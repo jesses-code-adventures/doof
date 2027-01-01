@@ -270,15 +270,16 @@ pub fn tree_point(cx: f32, cz: f32) -> Point {
             z: (cz + 0.1 + vegetation_byte(cz + 19.0, cx).to_f32() / 255.0 * 0.8) * 14.0 }
 }
 
-pub fn vegetation_clear(p: Point, stages: [Stage], paths: [Trail]) -> bool {
+pub fn vegetation_clear(p: Point, stages: [Stage], paths: [Trail], camps: [Campsite] = []) -> bool {
+    if camp_clearing(p, camps) { return false }
     for stage in stages { if distance(p, stage.center) < 13.0 * stage.scale { return false } }
     for path in paths { if trail_distance(p, path) < 2.7 { return false } }
     true
 }
 
-pub fn tree_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
+pub fn tree_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail], camps: [Campsite] = []) -> bool {
     let p = tree_point(cx, cz)
-    if hash(cx + 71.0, cz) < 0.14 || !vegetation_clear(p, stages, paths) { return false }
+    if hash(cx + 71.0, cz) < 0.14 || !vegetation_clear(p, stages, paths, camps) { return false }
     if vegetation_byte(cx + 7.0, cz + 7.0) >= 204u8 {
         // Keep the roots clear of the stage directory's arrival points.
         for stage in stages { if distance(p, stage.center) < 12.0 * stage.scale + 2.7 { return false } }
@@ -291,18 +292,22 @@ pub fn shrub_point(cx: f32, cz: f32) -> Point {
             z: (cz + 0.1 + vegetation_byte(cz + 113.0, cx + 29.0).to_f32() / 255.0 * 0.8) * 14.0 }
 }
 
-pub fn shrub_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail]) -> bool {
-    hash(cx + 137.0, cz + 59.0) > 0.38 && vegetation_clear(shrub_point(cx, cz), stages, paths)
+pub fn shrub_exists(cx: f32, cz: f32, stages: [Stage], paths: [Trail], camps: [Campsite] = []) -> bool {
+    hash(cx + 137.0, cz + 59.0) > 0.38 && vegetation_clear(shrub_point(cx, cz), stages, paths, camps)
 }
 
-pub fn walkable(p: Point, stages: [Stage], paths: [Trail]) -> bool {
+pub fn inside_world(p: Point, stages: [Stage]) -> bool {
     let lo = Point { x: -32.0, z: -32.0 }
     let hi = Point { x: 32.0, z: 36.0 }
     for stage in stages {
         lo.x = std.f32.min(lo.x, stage.center.x - 32.0); lo.z = std.f32.min(lo.z, stage.center.z - 32.0)
         hi.x = std.f32.max(hi.x, stage.center.x + 32.0); hi.z = std.f32.max(hi.z, stage.center.z + 32.0)
     }
-    if p.x < lo.x || p.x > hi.x || p.z < lo.z || p.z > hi.z { return false }
+    p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z
+}
+
+pub fn walkable(p: Point, stages: [Stage], paths: [Trail], camps: [Campsite] = [], camp_props: bool = true) -> bool {
+    if !inside_world(p, stages) || (camp_props && !camp_walkable(p, camps)) { return false }
     if !stages.is_empty() {
         let q = local(p, stages[nearest(p, stages)])
         if std.f32.abs(q.x) < 6.8 && std.f32.abs(q.z) < 3.8 { return false }
@@ -314,7 +319,7 @@ pub fn walkable(p: Point, stages: [Stage], paths: [Trail]) -> bool {
             let t = tree_point(cx + x.to_f32(), cz + z.to_f32())
             // Figs need room for their aerial roots, still inside the 2.7 m trail setback.
             let radius = if vegetation_byte(cx + x.to_f32() + 7.0, cz + z.to_f32() + 7.0) >= 204u8 { 2.65 } else { 0.85 }
-            if distance(p, t) < radius && tree_exists(cx + x.to_f32(), cz + z.to_f32(), stages, paths) { return false }
+            if distance(p, t) < radius && tree_exists(cx + x.to_f32(), cz + z.to_f32(), stages, paths, camps) { return false }
         }
     }
     true

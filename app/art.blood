@@ -35,6 +35,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.resize(s.width, s.height, near_scale)
     let fresh = !s.ready
     if fresh {
+        s.actor_capacity = 0u64
         s.plant_capacity = []
         s.festival_capacity = []
         g.create_frag_program(1u32, shader(false))
@@ -107,6 +108,17 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     g.uniform_4f("u_speaker", DECK_TOP, SPEAKER_HALF_HEIGHT, DRIVER_OFFSET, DRIVER_RADIUS)
     g.uniform_1f("u_reactive", if gentle_lights(s) { 0.55 } else { 1.0 })
     g.uniform_1f("u_motion", if gentle_lights(s) { 0.0 } else { 1.0 })
+    // shortcut: shade the nearest camp lantern; use clustered lights if several nearby pools need to overlap.
+    let camp_light = Point { x: 0.0, z: 0.0 }
+    let camp_distance: f32 = 70.0
+    let camp_power: f32 = 0.0
+    if s.environment_ready {
+        for camp in s.camps {
+            let d = distance(camp.center, s.pos)
+            if d < camp_distance { camp_distance = d; camp_light = camp.center; camp_power = 2.4 }
+        }
+    }
+    g.uniform_4f("u_campLight", camp_light.x, camp_light.z, 2.72, camp_power)
     let video_stage = -1.0
     match s.screen_stage { .Some(i) => video_stage = i.to_f32(), .None => {} }
     g.uniform_1f("u_videoStage", video_stage)
@@ -181,7 +193,7 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
                 let cx = tx + (x % 32u64).to_f32()
                 let cz = tz + z.to_f32()
                 let shrub = x >= 32u64
-                let exists = if shrub { shrub_exists(cx, cz, s.stages, s.paths) } else { tree_exists(cx, cz, s.stages, s.paths) }
+                let exists = if shrub { shrub_exists(cx, cz, s.stages, s.paths, s.camps) } else { tree_exists(cx, cz, s.stages, s.paths, s.camps) }
                 mask.push(if shrub { vegetation_byte(cx + 53.0, cz) } else { vegetation_byte(cx, cz) })
                 mask.push(if shrub { vegetation_byte(cz + 113.0, cx + 29.0) } else { vegetation_byte(cz + 19.0, cx) })
                 mask.push(if shrub { vegetation_byte(cx + 37.0, cz + 83.0) } else { vegetation_byte(cx + 7.0, cz + 7.0) })
@@ -224,7 +236,8 @@ uniform vec2 u_treeOrigin;
 flat in vec3 v_joints[11],v_beatBasis;
 #endif
 "#
-    let functions = r#"const vec3 fogColor = vec3(.012,.025,.035);
+    let functions = r#"uniform vec4 u_campLight;
+const vec3 fogColor = vec3(.012,.025,.035);
 float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p) {
     vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -884,6 +897,10 @@ vec3 surfaceLight(vec3 p,vec3 n,vec3 c) {
     vec3 l=p-vec3(t.x+.9,2.4,t.y);
     if(tree.z>.48)
         illumination+=vec3(1.,.46,.14)*1.8/(1.+dot(l,l)*.9);
+    if(u_campLight.w>0.) {
+        vec3 lamp=vec3(u_campLight.x,u_campLight.z,u_campLight.y)-p;
+        illumination+=vec3(1.,.57,.26)*u_campLight.w*max(dot(n,normalize(lamp)),.1)/(1.+dot(lamp,lamp)*.35);
+    }
     return illumination;
 }
 

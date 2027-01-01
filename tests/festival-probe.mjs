@@ -42,7 +42,7 @@ export function festivalRenderProbe(metadata) {
     }
     gl.viewport(0,0,128,128);
     const draw=(model,mode=2,phase=0,clear=1,yaw=0)=>{
-      const actor=model>=10,p=programs[actor?1:0];
+      const actor=model>=10 && model<18,p=programs[actor?1:0];
       gl.useProgram(p);
       gl.uniform3f(gl.getUniformLocation(p,"u_eye"),0,actor?1.1:3,actor?3:model===2?10:16);
       gl.uniform2f(gl.getUniformLocation(p,"u_look"),0,0);
@@ -60,7 +60,7 @@ export function festivalRenderProbe(metadata) {
       return pixels;
     };
     const visible=p=>p.some((v,i)=>i%4===3&&v===255);
-    const meshes=Array.from({length:18},(_,model)=>visible(draw(model)));
+    const meshes=Array.from({length:metadata.ranges.length},(_,model)=>visible(draw(model)));
     const moves=mode=>{
       const a=draw(10,mode,.11),b=draw(10,mode,.42);
       return a.some((v,i)=>i%4===3&&v!==b[i]);
@@ -108,6 +108,7 @@ export function festivalRenderProbe(metadata) {
     return {
       allMeshesVisible:meshes.every(Boolean),
       seatedMoves:moves(0),dancerMoves:moves(2),walkerMoves:moves(3),
+      chairSitterMoves:moves(4),
       actorTurns:a.some((v,i)=>v!==b[i]),
       actorDepth:!visible(draw(10,2,0,.001)),
       stageDepth:!visible(draw(0,2,0,.001)),

@@ -1,0 +1,167 @@
+namespace bush
+
+@derive(Copy, web.Wire)
+pub struct CampProp { pub pos: Point, pub yaw: f32, pub seed: f32 }
+
+@derive(web.Wire)
+pub struct Campsite {
+    pub center: Point
+    pub yaw: f32
+    pub radius_x: f32
+    pub radius_z: f32
+    pub trail: u64
+    pub entry: Point
+    pub tents: Vec<CampProp>
+    pub cars: Vec<CampProp>
+    pub chairs: Vec<CampProp>
+}
+
+pub fn camp_point(camp: Campsite, x: f32, z: f32) -> Point {
+    Point { x: camp.center.x + std.f32.cos(camp.yaw) * x - std.f32.sin(camp.yaw) * z,
+            z: camp.center.z + std.f32.sin(camp.yaw) * x + std.f32.cos(camp.yaw) * z }
+}
+
+pub fn facing(from: Point, to: Point) -> f32 { std.f32.atan2(to.x - from.x, from.z - to.z) }
+
+pub fn camp_clearing(p: Point, camps: [Campsite]) -> bool {
+    for camp in camps {
+        let q = local(p, Stage { center: camp.center, yaw: camp.yaw, scale: 1.0, parent: 0u64 })
+        let x = q.x / (camp.radius_x + 4.0)
+        let z = q.z / (camp.radius_z + 4.0)
+        if x * x + z * z < 1.0 || segment_distance(p, camp.entry, camp.center) < 2.7 { return true }
+    }
+    false
+}
+
+pub fn camp_walkable(p: Point, camps: [Campsite]) -> bool {
+    for camp in camps {
+        if distance(p, camp.center) > camp.radius_x + 4.0 { continue }
+        for kind in 0..2u64 {
+            let props = if kind == 0u64 { camp.tents } else { camp.cars }
+            for prop in props {
+                let q = local(p, Stage { center: prop.pos, yaw: prop.yaw, scale: 1.0, parent: 0u64 })
+                let x = if kind == 0u64 { 1.65 } else { 1.4 }
+                let z = if kind == 0u64 { 1.95 } else { 2.65 }
+                if std.f32.abs(q.x) < x && std.f32.abs(q.z) < z { return false }
+            }
+        }
+    }
+    true
+}
+
+pub fn campsite_layout(stages: [Stage], paths: [Trail], trucks: [Truck]) -> Vec<Campsite> {
+    let camps: Vec<Campsite> = []
+    for i in 0..paths.len() {
+        let path = paths[i]
+        let len = distance(path.a, path.c)
+        if len < 1.0 { continue }
+        let dx = (path.c.x - path.a.x) / len
+        let dz = (path.c.z - path.a.z) / len
+        let seed = hash(i.to_f32(), 701.0)
+        for attempt in 0..6u64 {
+            let side = if (attempt % 2u64 == 0u64) == (seed > 0.5) { 1.0 } else { -1.0 }
+            let offset = 20.0 + (attempt / 2u64).to_f32() * 4.0
+            let along = (hash(i.to_f32(), 709.0) - 0.5) * 6.0
+            let camp = Campsite {
+                center: Point { x: path.b.x - dz * side * offset + dx * along,
+                                z: path.b.z + dx * side * offset + dz * along },
+                yaw: std.f32.atan2(dz, dx), radius_x: 11.0 + seed * 2.0,
+                radius_z: 9.0 + hash(i.to_f32(), 719.0) * 1.5,
+                trail: i, entry: path.b, tents: [], cars: [], chairs: [],
+            }
+            let radius = camp.radius_x + 3.0
+            let clear = true
+            for stage in stages {
+                if distance(camp.center, stage.center) < radius + 19.0 * stage.scale { clear = false }
+            }
+            for other in camps {
+                if distance(camp.center, other.center) < radius + other.radius_x + 5.0 { clear = false }
+            }
+            for truck in trucks { if distance(camp.center, truck.pos) < radius + 4.0 { clear = false } }
+            for x in [-1.0f32, 1.0] {
+                for z in [-1.0f32, 1.0] {
+                    if !inside_world(camp_point(camp, x * (camp.radius_x + 3.0), z * (camp.radius_z + 3.0)), stages) { clear = false }
+                }
+            }
+            if !clear { continue }
+            let tents = 4u64 + (hash(i.to_f32(), 727.0) * 4.0).to_u64()
+            let cars = 1u64 + (hash(i.to_f32(), 733.0) * 3.0).to_u64()
+            let count = tents + cars
+            let gap = if side > 0.0 { std.f32.PI } else { 0.0 }
+            let outliers = if seed > 0.65 { 2u64 } else { 1u64 }
+            for j in 0..count {
+                let angle = gap + 0.5 + j.to_f32() * (2.0 * std.f32.PI - 1.0) / (count - 1u64).to_f32() +
+                            (hash(i.to_f32(), j.to_f32() + 739.0) - 0.5) * 0.07
+                let p = camp_point(camp, std.f32.sin(angle) * camp.radius_x, std.f32.cos(angle) * camp.radius_z)
+                let yaw = facing(p, camp.center)
+                if j < tents && j < outliers { yaw += if j == 0u64 { 1.25 } else { -1.55 } }
+                let prop = CampProp { pos: p, yaw, seed: hash(i.to_f32() * 17.0 + j.to_f32(), 751.0) }
+                for trail in paths { if trail_distance(p, trail) < 5.5 { clear = false } }
+                if j < tents { camp.tents.push(prop) } else { camp.cars.push(prop) }
+            }
+            for j in 0..(2u64 + (hash(i.to_f32(), 757.0) * 3.0).to_u64()) {
+                let angle = gap + 0.9 + j.to_f32() * 1.25
+                let p = camp_point(camp, std.f32.sin(angle) * 3.3, std.f32.cos(angle) * 2.8)
+                camp.chairs.push(CampProp { pos: p, yaw: facing(p, camp.center), seed: hash(i.to_f32(), j.to_f32() + 761.0) })
+            }
+            if clear { camps.push(move camp); break }
+        }
+    }
+    camps
+}
+
+pub fn camp_roamers(stages: [Stage], paths: [Trail], camps: [Campsite], mut crowds: Vec<CrowdLayout>) -> Vec<Roamer> {
+    let out: Vec<Roamer> = []
+    for i in 0..camps.len() {
+        let camp = camps[i]
+        let child = camp.trail + 1u64
+        let parent = stages[child].parent
+        let path = paths[camp.trail]
+        for chair in 0..camp.chairs.len() {
+            let home = if chair % 2u64 == 0u64 { parent } else { child }
+            let stage = stages[home]
+            let exit = if home == child { path.c } else { path.a }
+            for person in 0..24u64 {
+                if !crowd_present(crowds[home], person) { continue }
+                let hp = crowd_position(home, person)
+                let hf = front(stage, 12.0 * stage.scale)
+                let route: Vec<Point> = [crowd_world(stage, hp), crowd_world(stage, Point { x: 0.0, z: hp.z }), hf]
+                route_arc(mut route, stage, hf, exit)
+                route.push(exit); route.push(path.b); route.push(camp.center)
+                let seat = camp.chairs[chair]
+                // Enter a chair from the front, then settle into the seat.
+                route.push(Point { x: seat.pos.x + std.f32.sin(seat.yaw) * 0.9, z: seat.pos.z - std.f32.cos(seat.yaw) * 0.9 })
+                route.push(seat.pos)
+                let length = 0.0
+                let clear = true
+                for j in 1u64..route.len() {
+                    let a = route[j - 1u64]; let b = route[j]
+                    let len = distance(a, b)
+                    length += len
+                    let steps = (len / 0.35).to_u64() + 1u64
+                    for step in 0..=steps {
+                        let t = step.to_f32() / steps.to_f32()
+                        let p = Point { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
+                        if !walkable(p, stages, paths, camps) { clear = false }
+                    }
+                }
+                if !clear { continue }
+                remove_crowd_person(mut crowds[home], person)
+                for other in 0..24u64 {
+                    if !crowd_present(crowds[home], other) { continue }
+                    let p = crowd_world(stage, crowd_position(home, other))
+                    for j in 1u64..route.len() {
+                        if distance(route[j - 1u64], route[j]) > 0.001 && segment_distance(p, route[j - 1u64], route[j]) < 1.1 {
+                            remove_crowd_person(mut crowds[home], other); break
+                        }
+                    }
+                }
+                out.push(Roamer { home, away: home, home_person: person, away_person: chair, route: move route, length,
+                    seed: hash(i.to_f32(), chair.to_f32() + 773.0), home_yaw: facing(crowd_world(stage, hp), stage.center),
+                    away_yaw: seat.yaw, campsite: .Some(i) })
+                break
+            }
+        }
+    }
+    out
+}
