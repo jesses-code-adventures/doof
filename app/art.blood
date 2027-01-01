@@ -764,6 +764,15 @@ vec3 sky(vec3 rd) {
     return col;
 }
 
+vec3 canvasColor(vec3 p,float slot) {
+    vec3 local=slot>=0.?stageLocal(p,slot):p;
+    vec3 color=mix(vec3(.5,.34,.22),lightColor(slot,0.),.35);
+    if(u_environmentReady==1) {
+        float level=clamp(log2(max(.01,length(p-u_eye)*.18)),0.,6.);
+        color=mix(materialTileLod(4.,local.xz*.3,level).rgb,lightColor(slot,0.),.22);
+    }
+    return color*(.92+.08*noise(local.xz*35.));
+}
 vec3 surfaceLight(vec3 p,vec3 n,vec3 c);
 vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     vec3 a=c.z>=0.?stageLocal(p,c.z):p;
@@ -811,11 +820,8 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     }
     else if(mat<4.5) color=u_environmentReady==1?materialTile(2.,vec2(p.x*.2+p.z*.2,p.y*.6)).rgb:
         vec3(.24,.16,.085)*(.75+.25*sin(p.x*8.+p.y*1.5));
-    else if(mat<5.5) {
-        color=mix(vec3(.5,.34,.22),lightColor(c.z,0.),.35);
-        if(u_environmentReady==1) color=mix(materialTile(4.,a.xz*.3).rgb,lightColor(c.z,0.),.22);
-        color*=.92+.08*noise(a.xz*35.);
-    } else if(mat<6.5) {
+    else if(mat<5.5) color=canvasColor(p,c.z);
+    else if(mat<6.5) {
         color=vec3(.035,.041,.042);
         vec3 speaker=speakerLocal(a);
         if(speaker.z>.6) {

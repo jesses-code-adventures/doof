@@ -240,6 +240,9 @@ and dancing; spinner props, reactive illumination and projected video remain
 live. `art/festival.blend` contains editable sources and close-up inspection
 cameras. Its exporter is `tools/environment/blender_festival.py`; the optional
 environment build runs both exporters.
+All three stage styles keep the same independent palette, timeline-lighting
+and crowd settings. Canopy fabric, portal rims and totem crowns respond to
+the live song/section palette; projected video remains untinted.
 
 - `app/world.blood`: config validation, stage layout, collision checks, attenuation, bass filtering.
 - `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.

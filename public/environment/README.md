@@ -83,10 +83,14 @@ remain seed-driven. Failed loading retains the procedural bodies and props.
 The loader publishes readiness only after both mesh containers and all
 textures are uploaded, and restores them after context loss.
 
-The kit adds approximately 5.4 MB of uncompressed geometry before HTTP
+The kit adds approximately 5.5 MB of uncompressed geometry before HTTP
 compression. These are stylized, segmented character meshes, not a
 high-resolution blended-skin rig; animation behaviour and interactions stay
 unchanged. Lighting is live shader illumination, not a baked movie.
+The canvas material shares the fallback renderer's palette calculation.
+The portal includes its palette-driven inner light frame, just as the
+procedural design did. Geometry/style selection never restricts song colours,
+section overrides, the six lighting looks or the three crowd modes.
 
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report

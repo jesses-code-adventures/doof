@@ -35,7 +35,7 @@ All measurements include scenery, tree canopies, Blender meshes, procedural
 props and bloom. Physical-phone and sustained thermal performance are still
 unverified.
 
-57 Blood tests and asset checks cover generated ranges, all twelve character
+58 Blood tests and asset checks cover generated ranges, all twelve character
 bone IDs per outfit, unit normals, style/video/halo grouping and context
 capacity invalidation. Browser probes render all 18 exported models and test
 seated/dancing/walking motion, rotation and real depth. The complete browser
@@ -45,6 +45,16 @@ instance-capacity cache surviving loss while its actual GPU buffer was gone.
 One restoration-readiness wait and one food-click wait timed out during
 iteration; focused and complete final reruns passed. This does not claim to
 eliminate all browser-test timing races.
+
+The palette follow-up restores the sail's direct palette tint (using the same
+canvas-colour function as the procedural fallback) and the portal's omitted
+inner light frame. A configuration matrix covers 270 style/palette/look/crowd
+combinations, each with video and halo selection plus section overrides and
+inheritance. Production-mesh GPU checks render all three styles under nine
+palettes, including automatic colour, black, white and grey. With stage
+illumination deliberately placed out of reach, changing red to green must
+still recolour the sail, portal frame and totem crowns; a coloured wash over
+an incorrectly fixed material cannot satisfy that check.
 
 The earlier measurements below are retained for comparison.
 

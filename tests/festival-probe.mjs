@@ -9,7 +9,7 @@ export function festivalRenderProbe(metadata) {
     renderbuffer: gl.getParameter(gl.RENDERBUFFER_BINDING), depth: gl.getParameter(gl.DEPTH_CLEAR_VALUE),
     color: gl.getParameter(gl.COLOR_CLEAR_VALUE),
   };
-  const names = ["u_eye","u_look","u_resolution","u_pixels","u_model","u_videoStage"];
+  const names = ["u_eye","u_look","u_resolution","u_pixels","u_model","u_videoStage","u_stageCount","u_stages[0]","u_stageBasis[0]","u_colors[0]","u_secondary[0]","u_music[0]","u_rhythm[0]"];
   const uniforms = programs.map(p=>names.map(name=>{
     const loc=gl.getUniformLocation(p,name);
     return loc ? gl.getUniform(p,loc) : null;
@@ -44,7 +44,7 @@ export function festivalRenderProbe(metadata) {
     const draw=(model,mode=2,phase=0,clear=1,yaw=0)=>{
       const actor=model>=10,p=programs[actor?1:0];
       gl.useProgram(p);
-      gl.uniform3f(gl.getUniformLocation(p,"u_eye"),0,actor?1.1:3,actor?3:16);
+      gl.uniform3f(gl.getUniformLocation(p,"u_eye"),0,actor?1.1:3,actor?3:model===2?10:16);
       gl.uniform2f(gl.getUniformLocation(p,"u_look"),0,0);
       gl.uniform2f(gl.getUniformLocation(p,"u_resolution"),128,128);
       gl.uniform2f(gl.getUniformLocation(p,"u_pixels"),128,128);
@@ -66,6 +66,27 @@ export function festivalRenderProbe(metadata) {
       return a.some((v,i)=>i%4===3&&v!==b[i]);
     };
     const a=draw(12),b=draw(12,2,0,1,1.1);
+    // Put illumination out of reach: palette changes must colour the materials, not just wash them.
+    const staticProgram=programs[0];
+    gl.useProgram(staticProgram);
+    gl.uniform1i(gl.getUniformLocation(staticProgram,"u_stageCount"),1);
+    gl.uniform4f(gl.getUniformLocation(staticProgram,"u_stages[0]"),1e4,1e4,0,1);
+    gl.uniform4f(gl.getUniformLocation(staticProgram,"u_stageBasis[0]"),1,0,0,0);
+    gl.uniform4f(gl.getUniformLocation(staticProgram,"u_music[0]"),0,0,0,0);
+    gl.uniform4f(gl.getUniformLocation(staticProgram,"u_rhythm[0]"),0,0,0,1);
+    const palettes = [null,[.95,.1,.15],[.1,.9,.2],[.15,.3,.95],[.95,.55,.15],[.65,.25,.9],[0,0,0],[1,1,1],[.5,.5,.5]];
+    const paletteStyles = [0,1,2].map(model=>{
+      const images=palettes.map(color=>{
+        gl.uniform4fv(gl.getUniformLocation(staticProgram,"u_colors[0]"),color?[...color,1]:[0,0,0,0]);
+        gl.uniform4f(gl.getUniformLocation(staticProgram,"u_secondary[0]"),.2,.6,.8,model);
+        return draw(model);
+      });
+      let changed=0;
+      for(let i=0;i<images[1].length;i+=4)
+        if(images[1][i+3]===255 && images[2][i+3]===255 &&
+           images[1].slice(i,i+3).some((v,c)=>Math.abs(v-images[2][i+c])>3)) changed++;
+      return {model,visible:images.every(visible),changed};
+    });
     return {
       allMeshesVisible:meshes.every(Boolean),
       seatedMoves:moves(0),dancerMoves:moves(2),walkerMoves:moves(3),
@@ -73,6 +94,11 @@ export function festivalRenderProbe(metadata) {
       actorDepth:!visible(draw(10,2,0,.001)),
       stageDepth:!visible(draw(0,2,0,.001)),
       truckDepth:!visible(draw(6,2,0,.001)),
+      allStylePalettesVisible:paletteStyles.every(p=>p.visible),
+      sailPaletteTint:paletteStyles[0].changed>40,
+      portalPaletteRim:paletteStyles[1].changed>20,
+      totemPaletteCrowns:paletteStyles[2].changed>4,
+      paletteDiagnostics:paletteStyles,
       noGlErrors:gl.getError()===0,
     };
   } finally {
@@ -81,9 +107,10 @@ export function festivalRenderProbe(metadata) {
       names.forEach((name,i)=>{
         const value=uniforms[j][i],loc=gl.getUniformLocation(p,name);
         if(value===null) return;
-        if(name==="u_model") gl.uniform1i(loc,value);
+        if(name==="u_model" || name==="u_stageCount") gl.uniform1i(loc,value);
         else if(typeof value==="number") gl.uniform1f(loc,value);
         else if(value.length===3) gl.uniform3fv(loc,value);
+        else if(value.length===4) gl.uniform4fv(loc,value);
         else gl.uniform2fv(loc,value);
       });
     });

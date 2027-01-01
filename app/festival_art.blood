@@ -160,10 +160,11 @@ void main() {
     if(mat==12.) base=mix(vec3(.19,.095,.055),vec3(.76,.52,.33),fract(seed*37.13));
     if(mat==14.) base=v_base;
 #else
-    if(mat==4. || mat==5.) {
+    if(mat==4.) {
         float level=clamp(log2(max(.01,length(v_world-u_eye)*.18)),0.,6.);
-        base*=materialTileLod(mat==4.?2.:4.,v_local.xz*.3+v_local.y*.2,level).rgb*2.;
+        base*=materialTileLod(2.,v_local.xz*.3+v_local.y*.2,level).rgb*2.;
     }
+    if(mat==5.) base=canvasColor(v_world,cell.z);
 #endif
     vec3 col=base*surfaceLight(v_world,n,cell);
     bool video=mat==10.;

@@ -145,6 +145,10 @@ for style in range(3):
             cube("Cinema upright", (x, 3.8, -3.2), (.17, 3.4, .2))
         for y in (.4, 7.2):
             cube("Cinema cross rail", (0, y, -3.2), (6.05, .17, .2))
+        for x in (-5.65, 5.65):
+            cube("Palette portal upright", (x,3.8,-2.97), (.035,3.15,.04), (.5,.2,.7), 9, .01)
+        for y in (.65, 6.95):
+            cube("Palette portal cross rail", (0,y,-2.97), (5.65,.035,.04), (.5,.2,.7), 9, .01)
     else:
         for side in (-1, 1):
             for i in range(3):

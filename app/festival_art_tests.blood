@@ -26,3 +26,39 @@ test "Blender outfit grouping keeps all eight outfits and every actor exactly on
     }
     for model in 10u64..18u64 { assert festival_instances(s, model, visible, actors).len() == 32u64 }
 }
+
+test "Blender styles accept every existing palette lighting and crowd combination with video or halo" {
+    let actors: Vec<Actor> = []
+    for style in ["canopy", "portal", "totems"] {
+        for look in ["reactive", "ambient", "sparse", "restrained", "halftime", "build"] {
+            for color in ["", "#000000", "#ffffff", "#F2AD6D", "#77b8d6"] {
+                for crowd in ["seated", "swaying", "dancing"] {
+                    let base: Option<str> = if color.is_empty() { .None } else { .Some(color.clone()) }
+                    let song = Song { title: "One", style: style.clone(), base_color: move base, crowd: crowd.clone(),
+                        timeline: .Some(Timeline { bpm: 120.0, beat_zero_seconds: .Some(0.0), sections: [
+                            Section { beat: 0.0, name: "Song", look: look.clone() },
+                            Section { beat: 4.0, name: "Override", look: look.clone(), base_color: .Some("#C489E8") },
+                            Section { beat: 8.0, name: "Return", look: look.clone() },
+                        ] }),
+                    }
+                    let raw = std.json.encode(Album { title: "Night", artist: "", songs: [move song] })
+                    let s = new_state(raw)
+                    assert s.error.is_empty() && s.stages.len() == 1u64
+                    let visible = visible_stages(s)
+                    let model = (style_id(style) ?? 0.0).to_u64()
+                    assert festival_instances(s, model, visible, actors).len() == 32u64
+                    for video in [false, true] {
+                        s.screen_stage = if video { .Some(0u64) } else { .None }
+                        assert festival_instances(s, if video { 3u64 } else { 4u64 }, visible, actors).len() == 32u64
+                        assert festival_instances(s, if video { 4u64 } else { 3u64 }, visible, actors).len() == 0u64
+                    }
+                    for seconds in [0.25f32, 2.25, 4.25] {
+                        let cue = song_cue(s.album.songs[0u64], MediaClock { seconds, duration: 10.0 })
+                        assert cue.color == color_rgb(if seconds == 2.25 { "#C489E8" } else { color })
+                        assert cue.crowd == (crowd_id(crowd) ?? 1.0)
+                    }
+                }
+            }
+        }
+    }
+}
