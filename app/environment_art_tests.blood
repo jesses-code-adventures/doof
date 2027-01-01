@@ -1,7 +1,8 @@
 namespace bush
 
 test "vegetation caches stable native-bush placements and keeps all living and bare species" {
-    let s = new_state(r#"{"title":"Night","songs":[{"title":"One"}]}"#)
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One"}]}"#)
+    assert s.error.is_empty() && s.stages.len() == 1u64
     cache_plants(mut s)
     assert !s.plants.is_empty()
     let seen = Vec.filled<bool>(13u64, false)
@@ -28,17 +29,20 @@ test "vegetation caches stable native-bush placements and keeps all living and b
 }
 
 test "environment loading repaints and a lost context invalidates asset readiness" {
-    let s = new_state(r#"{"title":"Night","songs":[]}"#)
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     let cmds = web.Cmds.new<Msg>()
     assert !s.environment_ready
     let _ = notify(mut s, HOST_ENVIRONMENT.to_u32(), 0u32, "", mut cmds)
     assert s.environment_ready && s.ready
+    s.festival_capacity = Vec.filled<u64>(18u64, 4096u64)
     let _ = notify(mut s, HOST_GPU_CONTEXT_LOST.to_u32(), 0u32, "1", mut cmds)
     assert !s.environment_ready && !s.ready && s.gpu_lost
+    let _ = notify(mut s, HOST_GPU_CONTEXT_LOST.to_u32(), 0u32, "0", mut cmds)
+    assert s.ready && !s.gpu_lost && s.festival_capacity.is_empty()
 }
 
 test "retina rendering respects a bounded pixel ratio and the selected pixel budget" {
-    let s = new_state(r#"{"title":"Night","songs":[]}"#)
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
     let cmds = web.Cmds.new<Msg>()
     let _ = notify(mut s, HOST_RESIZE.to_u32(), 1u32, "390,844,3", mut cmds)
     assert s.pixel_ratio == 1.5

@@ -50,6 +50,44 @@ The exporter replaces only its marked `Doof environment` collection; it does
 not delete unrelated collections. Its generated meshes use double-sided leaf
 blades, so closed-volume normal checks are not meaningful for that foliage.
 
+## Festival kit
+
+`tools/environment/blender_festival.py` authors a separate, marked
+`Doof festival kit` collection and saves `art/festival.blend`. It creates three
+stage styles, a video surface, reactive halo, ribbed paper lantern, four food
+vans with their existing menus, and eight audience outfits. The saved scene has
+stage, truck, audience, lantern and lighting inspection cameras. All geometry,
+lettering and materials are generated locally; no third-party art or music is
+embedded. The script and editable Blender scene are both retained.
+
+Run that script through Blender MCP with `runpy.run_path`, or independently:
+
+```sh
+blender --background --factory-startup --python tools/environment/blender_festival.py
+```
+
+`festival.bin` uses the same validated 48-byte indexed mesh container as
+vegetation. Instead of UVs, floats 6–7 store bone and material IDs. Colour
+stores linear base RGB. Static parts have bone 0; character parts use bones
+1–12, reconstructed from the existing eleven animated audience joints
+(torso, head, thighs, shins, upper arms, forearms and feet). Normals follow
+the same deformation. `festival.json` names the 18 models, and generated
+`app/festival_assets.blood` stores their index ranges.
+
+Browser buffer 101 holds this export, separate from vegetation buffer 100.
+Programs 8/9 draw static/animated instances into the same selected-detail
+colour/depth target. Music still drives the live lights, mist and halo;
+video remains a live texture, not a baked image. Spinner props retain their
+existing procedural animation. Character colours/patterns and skin tones
+remain seed-driven. Failed loading retains the procedural bodies and props.
+The loader publishes readiness only after both mesh containers and all
+textures are uploaded, and restores them after context loss.
+
+The kit adds approximately 5.4 MB of uncompressed geometry before HTTP
+compression. These are stylized, segmented character meshes, not a
+high-resolution blended-skin rig; animation behaviour and interactions stay
+unchanged. Lighting is live shader illumination, not a baked movie.
+
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report
 an error rather than silently leaving the environment black.

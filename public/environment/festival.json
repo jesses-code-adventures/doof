@@ -1,0 +1,96 @@
+{
+  "names": [
+    "Sail stage",
+    "Cinema stage",
+    "Totem stage",
+    "Live video screen",
+    "Stage halo",
+    "Ribbed lantern",
+    "Pies & Sausage Rolls",
+    "Nepalese Curry",
+    "Egg & Bacon Rolls",
+    "Cold Beer",
+    "Onesie",
+    "Bush camper",
+    "Print shirt",
+    "Flares",
+    "Black layers",
+    "Poncho",
+    "Shorts",
+    "Cape"
+  ],
+  "ranges": [
+    [
+      0,
+      37908
+    ],
+    [
+      37908,
+      36984
+    ],
+    [
+      74892,
+      80400
+    ],
+    [
+      155292,
+      6
+    ],
+    [
+      155298,
+      2304
+    ],
+    [
+      157602,
+      7092
+    ],
+    [
+      164694,
+      30672
+    ],
+    [
+      195366,
+      27396
+    ],
+    [
+      222762,
+      29688
+    ],
+    [
+      252450,
+      25716
+    ],
+    [
+      278166,
+      9120
+    ],
+    [
+      287286,
+      8724
+    ],
+    [
+      296010,
+      8724
+    ],
+    [
+      304734,
+      7392
+    ],
+    [
+      312126,
+      7689
+    ],
+    [
+      319815,
+      7752
+    ],
+    [
+      327567,
+      8076
+    ],
+    [
+      335643,
+      8049
+    ]
+  ]
+}

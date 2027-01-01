@@ -44,7 +44,7 @@ export function actorRenderProbe() {
     renderbuffer: gl.getParameter(gl.RENDERBUFFER_BINDING), clearDepth: gl.getParameter(gl.DEPTH_CLEAR_VALUE),
     clearColor: gl.getParameter(gl.COLOR_CLEAR_VALUE),
   };
-  const names = ["u_resolution", "u_eye", "u_look"];
+  const names = ["u_resolution", "u_eye", "u_look", "u_environmentReady"];
   const values = names.map(name => gl.getUniform(program, gl.getUniformLocation(program, name)));
   const texture = gl.createTexture(), fbo = gl.createFramebuffer(), depth = gl.createRenderbuffer();
   const vao = gl.createVertexArray(), buffer = gl.createBuffer();
@@ -70,6 +70,7 @@ export function actorRenderProbe() {
     }
     gl.useProgram(program); gl.viewport(0, 0, 64, 64);
     gl.uniform2f(gl.getUniformLocation(program, "u_resolution"), 64, 64);
+    gl.uniform1i(gl.getUniformLocation(program, "u_environmentReady"), 0);
     gl.clearColor(0, 0, 0, 0);
     const draw = (x, z, eyeZ, yaw, clearDepth = 1, phase = 0, mode = 1) => {
       gl.uniform3f(gl.getUniformLocation(program, "u_eye"), 0, 1, eyeZ);
@@ -133,6 +134,7 @@ export function actorRenderProbe() {
     gl.uniform2fv(gl.getUniformLocation(program, names[0]), values[0]);
     gl.uniform3fv(gl.getUniformLocation(program, names[1]), values[1]);
     gl.uniform2fv(gl.getUniformLocation(program, names[2]), values[2]);
+    gl.uniform1i(gl.getUniformLocation(program, names[3]), values[3]);
     gl.clearDepth(saved.clearDepth); gl.clearColor(...saved.clearColor);
     gl.bindVertexArray(saved.vao); gl.bindBuffer(gl.ARRAY_BUFFER, saved.buffer);
     gl.activeTexture(gl.TEXTURE0 + 7); gl.bindTexture(gl.TEXTURE_2D, previousTexture);

@@ -7,6 +7,7 @@ import { investigateRendering } from "./performance-investigation.mjs";
 import { environmentRenderProbe } from "./environment-probe.mjs";
 import { postRenderProbe } from "./post-probe.mjs";
 import { groundRenderProbe } from "./ground-probe.mjs";
+import { festivalRenderProbe } from "./festival-probe.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const album = await (await fetch(`${baseURL}/album.json`)).json();
 const mediaCount = album.songs.filter(song => song.file || song.video).length;
@@ -74,7 +75,7 @@ run: try {
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[]; window.__renderPasses=[]; window.__actors=[];
-    window.__hostEvents = [];
+    window.__hostEvents = []; window.__gpuFrames = 0;
     document.addEventListener("input", e => {
       if(e.target.id !== "host-events") return;
       const m=JSON.parse(e.target.value);
@@ -87,6 +88,7 @@ run: try {
     Object.defineProperty(caps,"gpu",{configurable:true,get(){return gpu},set(fn){
       gpu=(canvas,bytes,...rest)=>{
         if(canvas.tagName==="CANVAS"){
+          __gpuFrames++;
           const frame=bytes.slice();
           window.__replayFrame=()=>fn(canvas,frame,...rest);
         }
@@ -132,7 +134,16 @@ run: try {
     };
     const elements=WebGL2RenderingContext.prototype.drawElementsInstanced;
     WebGL2RenderingContext.prototype.drawElementsInstanced=function(...args){
-      if(!window.__environmentProgram) window.__environmentProgram=this.getParameter(this.CURRENT_PROGRAM);
+      const p=this.getParameter(this.CURRENT_PROGRAM);
+      const source=this.getAttachedShaders(p).map(s=>this.getShaderSource(s)).join("\\n");
+      const geometry={vertex:this.getVertexAttrib(3,this.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING),index:this.getParameter(this.ELEMENT_ARRAY_BUFFER_BINDING)};
+      if(source.includes("#define FESTIVAL_ACTOR")) {
+        if(source.includes("#define FESTIVAL_ACTOR 1")) window.__festivalActorProgram=p;
+        else window.__festivalProgram=p;
+        window.__festivalGeometry=geometry;
+      } else if(!window.__environmentProgram) {
+        window.__environmentProgram=p; window.__environmentGeometry=geometry;
+      }
       return elements.apply(this,args);
     };
     const buffers=["bufferData","bufferSubData"];
@@ -222,6 +233,10 @@ run: try {
   const environmentChecks = await evaluate(`(${environmentRenderProbe.toString()})(${JSON.stringify(environmentMetadata)})`);
   console.log("Bloodshot/Blender vegetation", environmentChecks);
   assert.ok(Object.values(environmentChecks).every(Boolean), "native tree meshes and distant canopies must render, animate and respect depth");
+  const festivalMetadata = await Bun.file("public/environment/festival.json").json();
+  const festivalChecks = await evaluate(`(${festivalRenderProbe.toString()})(${JSON.stringify(festivalMetadata)})`);
+  console.log("Blender festival kit", festivalChecks);
+  assert.ok(Object.values(festivalChecks).every(Boolean), "all Blender stage, light, lantern, truck and animated character meshes must render and respect depth");
   const actorChecks = await evaluate(`(${actorRenderProbe.toString()})()`);
   const skyChecks = await evaluate(`(${skyRenderProbe.toString()})()`);
   console.log("full-resolution sky", skyChecks);
@@ -567,6 +582,7 @@ run: try {
       __lostContext=true;
       __renderPasses=[]; __worldProgram=null; __nearProgram=null;
       __actorProgram=null; __environmentProgram=null; __canopyProgram=null; __postProgram=null;
+      __festivalProgram=null; __festivalActorProgram=null;
     }, {once:true});
     world.addEventListener("webglcontextrestored", () => { __restoredContext=true; }, {once:true});
     window.__restoreContext=()=>extension.restoreContext();
@@ -574,12 +590,28 @@ run: try {
   })()`);
   await wait("__lostContext && world.getContext('webgl2').isContextLost()");
   await evaluate("__restoreContext()");
-  await wait("__restoredContext && world.dataset.environment==='ready' && __environmentProgram && __canopyProgram && __postProgram && __worldUniform('u_environmentReady')===1");
+  try {
+    await wait("__restoredContext && world.dataset.environment==='ready' && __environmentProgram && __canopyProgram && __festivalProgram && __festivalActorProgram && __postProgram && __worldUniform('u_environmentReady')===1");
+  } catch (error) {
+    console.log("restore diagnostics", await evaluate("({restored:__restoredContext,environment:world.dataset.environment,trees:!!__environmentProgram,canopy:!!__canopyProgram,static:!!__festivalProgram,actors:!!__festivalActorProgram,post:!!__postProgram,lost:world.getContext('webgl2').isContextLost(),alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"), logs);
+    throw error;
+  }
+  await wait("document.querySelector('#pause-menu').open");
+  await click("#resume");
+  const restoredAt = await evaluate("__gpuFrames");
+  await wait(`__gpuFrames > ${restoredAt + 2}`);
+  assert.equal(await evaluate("world.getContext('webgl2').getError()"), 0, "restoring and drawing the real frame must not leave GL errors");
   const restoredMetadata = await Bun.file("public/environment/meshes.json").json();
   const restoredEnvironment = await evaluate(`(${environmentRenderProbe.toString()})(${JSON.stringify(restoredMetadata)})`);
-  const restoredPost = await evaluate(`(${postRenderProbe.toString()})()`);
   assert.ok(Object.values(restoredEnvironment).every(Boolean), "vegetation must reload and draw after context restoration");
+  assert.equal(await evaluate("world.getContext('webgl2').getError()"), 0, "vegetation probe must restore GL state");
+  const restoredPost = await evaluate(`(${postRenderProbe.toString()})()`);
   assert.ok(Object.values(restoredPost).every(Boolean), "post processing must recreate its targets after context restoration");
+  assert.equal(await evaluate("world.getContext('webgl2').getError()"), 0, "bloom probe must restore GL state");
+  const restoredFestivalMetadata = await Bun.file("public/environment/festival.json").json();
+  const restoredFestival = await evaluate(`(${festivalRenderProbe.toString()})(${JSON.stringify(restoredFestivalMetadata)})`);
+  console.log("restored Blender kit", restoredFestival);
+  assert.ok(Object.values(restoredFestival).every(Boolean), "festival kit must draw and animate after context restoration");
   console.log("Context restoration passed: meshes, canopy atlases, depth targets and bloom.");
   const errors = logs.filter(m => m.method === "Runtime.exceptionThrown" || m.params.type === "error");
   console.log("console errors", JSON.stringify(errors));

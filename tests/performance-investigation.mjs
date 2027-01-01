@@ -96,12 +96,12 @@ export async function investigateRendering() {
     return result;
   };
   gl.drawArraysInstanced = function(...args) {
-    if (skipVegetation && gl.getParameter(gl.CURRENT_PROGRAM) !== window.__actorProgram) return;
+    if (skipVegetation && gl.getParameter(gl.CURRENT_PROGRAM) === window.__canopyProgram) return;
     applyView();
     return originalInstanced.apply(gl, args);
   };
   gl.drawElementsInstanced = function(...args) {
-    if (skipVegetation) return;
+    if (skipVegetation && gl.getParameter(gl.CURRENT_PROGRAM) === window.__environmentProgram) return;
     applyView();
     return originalElements.apply(gl, args);
   };

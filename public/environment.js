@@ -7,7 +7,10 @@ const textures = [
   { id: 104, width: 1024, height: 2560, url: new URL("./environment/canopy.png", import.meta.url), image: true },
   { id: 105, width: 1024, height: 2560, url: new URL("./environment/canopy-normal.png", import.meta.url), image: true },
 ];
-const meshURL = new URL("./environment/vegetation.bin", import.meta.url);
+const meshSources = [
+  { id: 100, url: new URL("./environment/vegetation.bin", import.meta.url) },
+  { id: 101, url: new URL("./environment/festival.bin", import.meta.url) },
+];
 
 export function decodeMesh(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -37,9 +40,11 @@ export async function fetchTexture(spec, fetcher = fetch) {
 export async function loadEnvironment(state) {
   const generation = state.assetGeneration;
   try {
-    const meshResponse = await fetch(meshURL);
-    if (!meshResponse.ok) throw new Error(`Environment mesh: HTTP ${meshResponse.status}`);
-    const mesh = decodeMesh(new Uint8Array(await meshResponse.arrayBuffer()));
+    const meshes = await Promise.all(meshSources.map(async source => {
+      const response = await fetch(source.url);
+      if (!response.ok) throw new Error(`Environment mesh: HTTP ${response.status}`);
+      return { id: source.id, ...decodeMesh(new Uint8Array(await response.arrayBuffer())) };
+    }));
     const sources = await Promise.all(textures.map(spec => fetchTexture(spec)));
     const gl = state.gl;
     if (gl.isContextLost() || generation !== state.assetGeneration) {
@@ -53,10 +58,12 @@ export async function loadEnvironment(state) {
     gl.bindVertexArray(null);
     const element = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
     try {
-      const buf = gl.createBuffer(), index = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-      state.buffers.set(100, { buf, index, size: mesh.data.byteLength, dynamic: false });
+      for (const mesh of meshes) {
+        const buf = gl.createBuffer(), index = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+        state.buffers.set(mesh.id, { buf, index, size: mesh.data.byteLength, dynamic: false });
+      }
       for (const source of sources) {
         const tex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, tex);

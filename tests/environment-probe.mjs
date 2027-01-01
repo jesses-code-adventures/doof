@@ -9,8 +9,7 @@ export function environmentRenderProbe(metadata) {
     depth: gl.getParameter(gl.DEPTH_CLEAR_VALUE), color: gl.getParameter(gl.COLOR_CLEAR_VALUE),
   };
   gl.bindVertexArray(null);
-  const vertex = gl.getVertexAttrib(3, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
-  const index = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
+  const { vertex, index } = window.__environmentGeometry;
   const names = ["u_eye", "u_look", "u_resolution", "u_pixels", "u_time", "u_lod", "u_bounds", "u_model"];
   const uniforms = [mesh, canopy].map(p => names.map(name => {
     const loc = gl.getUniformLocation(p, name);

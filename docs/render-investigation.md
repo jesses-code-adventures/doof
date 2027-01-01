@@ -1,6 +1,54 @@
 # Environment quality and rendering costs
 
-## Current renderer
+## January 2027: distant ground and Blender festival kit
+
+The reported black ground was a ray-march miss, not a texture turning black.
+At shallow angles the 100-step budget expired before reaching the flat plane.
+The coarse shader now falls back to the analytic plane intersection on a
+downward miss; distant ground keeps its material and fog, including beyond
+the geometry range. A production-shader test reproduces the former black
+pixels at 40 m and checks non-black ground classification from 12–1000 m.
+
+The next Blender export adds all three stage styles, speaker stacks and light
+fixtures, ribbed lanterns, four correctly labelled food vans, and eight
+character outfits. Static geometry and characters now use indexed meshes;
+live joints drive the bodies, and existing procedural props preserve spinners
+and doofsticks. Reactive lights, atmospheric beams and video are not baked.
+Formats and authoring commands are in `public/environment/README.md`.
+
+Final M1 Pro / ANGLE Metal profile at the unchanged 1200×750 canvas:
+**60 FPS**, 8.20 ms initial / 9.00 ms settled whole-frame GPU time, distant
+target 676×423. Full interaction testing recorded a startup sample of
+57.2 FPS and a settled 60 FPS (an earlier run started at 51.9 FPS);
+shader compilation/startup is not hitch-free.
+Controlled whole-frame medians:
+
+| View | Diagnostic 0.3 | Production floor 0.5 | Distant 1.0 |
+| --- | ---: | ---: | ---: |
+| Entrance | 5.92 | 7.83 | 16.38 |
+| Moon | 5.99 | 6.44 | 15.53 |
+| Forest | 6.85 | 6.60 | 15.83 |
+| Trail | 5.91 | 7.23 | 15.88 |
+
+Small differences around the timing noise floor are not scaling guarantees.
+All measurements include scenery, tree canopies, Blender meshes, procedural
+props and bloom. Physical-phone and sustained thermal performance are still
+unverified.
+
+57 Blood tests and asset checks cover generated ranges, all twelve character
+bone IDs per outfit, unit normals, style/video/halo grouping and context
+capacity invalidation. Browser probes render all 18 exported models and test
+seated/dancing/walking motion, rotation and real depth. The complete browser
+flow covers reactive lights, touch at simulated 3× DPR, video/fullscreen,
+all five free purchases and context recovery. Recovery caught and fixed an
+instance-capacity cache surviving loss while its actual GPU buffer was gone.
+One restoration-readiness wait and one food-click wait timed out during
+iteration; focused and complete final reruns passed. This does not claim to
+eliminate all browser-test timing races.
+
+The earlier measurements below are retained for comparison.
+
+## December 2026 environment checkpoint
 
 - Bloodshot generates five native-bush tree species, living/bare variants,
   material fields, physical twilight sky and a 32³ AgX display LUT.

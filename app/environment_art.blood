@@ -62,6 +62,7 @@ pub fn draw_environment(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
       upload_scene(mut s, mut g, false)
       g.uniform_2f("u_pixels", s.near_width.to_f32(), s.near_height.to_f32())
       for model in 0..13u64 {
+        if model == 12u64 { continue }
         if (pass == 1u64 && model < 10u64) || (pass == 2u64 && model >= 10u64) { continue }
         let lod = if pass == 0u64 { 0u64 } else { 1u64 }
         let group = model * 2u64 + lod

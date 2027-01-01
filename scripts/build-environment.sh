@@ -23,3 +23,4 @@ cp tools/environment/main.blood target/bloodshot/src/examples/studies/doof_envir
 mkdir -p public/environment
 cp target/bloodshot/target/doof-environment/{materials,sky,grade}.rgba public/environment/
 blender --background --factory-startup --python tools/environment/blender_assets.py
+blender --background --factory-startup --python tools/environment/blender_festival.py

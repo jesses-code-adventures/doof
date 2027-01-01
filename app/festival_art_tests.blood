@@ -1,0 +1,28 @@
+namespace bush
+
+test "Blender stage styles keep one video surface or halo and two live lanterns" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A","style":"canopy"},{"title":"B","style":"portal"},{"title":"C","style":"totems"}]}"#)
+    assert s.error.is_empty() && s.stages.len() == 3u64
+    let visible = visible_stages(s)
+    let actors: Vec<Actor> = []
+    s.screen_stage = .None
+    let count = 0u64
+    for model in 0..3u64 { count += festival_instances(s, model, visible, actors).len() }
+    assert count == visible.len() * 32u64
+    assert festival_instances(s, 3u64, visible, actors).len() == 0u64
+    assert festival_instances(s, 4u64, visible, actors).len() == visible.len() * 32u64
+    assert festival_instances(s, 5u64, visible, actors).len() == visible.len() * 64u64
+    s.screen_stage = .Some(0u64)
+    assert festival_instances(s, 3u64, visible, actors).len() == 32u64
+    assert festival_instances(s, 4u64, visible, actors).len() == (visible.len() - 1u64) * 32u64
+}
+
+test "Blender outfit grouping keeps all eight outfits and every actor exactly once" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    let visible: Vec<u64> = []
+    let actors: Vec<Actor> = []
+    for i in 0..8u64 {
+        actors.push(Actor { pos: Point { x: 0.0, z: 0.0 }, yaw: 0.0, seed: (i.to_f32() + 0.5) / 8.0, mode: 2.0, phase: 0.25 })
+    }
+    for model in 10u64..18u64 { assert festival_instances(s, model, visible, actors).len() == 32u64 }
+}

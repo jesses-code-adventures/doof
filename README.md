@@ -233,6 +233,14 @@ with `bash scripts/build-environment.sh`; ordinary builds and CI use the
 checked-in assets and need neither Blender nor Bloodshot installed.
 Format, provenance and limits: [`public/environment/README.md`](public/environment/README.md).
 
+Stages, speaker stacks, light fixtures, ribbed paper lanterns, all four food
+trucks and eight character outfits are also Blender-authored indexed meshes.
+Characters follow the existing live joints, including seated movement, walking
+and dancing; spinner props, reactive illumination and projected video remain
+live. `art/festival.blend` contains editable sources and close-up inspection
+cameras. Its exporter is `tools/environment/blender_festival.py`; the optional
+environment build runs both exporters.
+
 - `app/world.blood`: config validation, stage layout, collision checks, attenuation, bass filtering.
 - `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.
 - `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.
@@ -264,7 +272,7 @@ This is a stylized forest, not photorealism. Selected detail is capped at **900,
 
 Undergrowth is decorative, stays clear of stages and trails, and renders within 65 metres. Mesh placements are cached by forest cell; tree meshes dither into eight-view canopy impostors over 36–50 metres. These preserve coverage but can still alias on tiny twigs. Ground shadows approximate the nearest tree from baked directions, not a full dynamic shadow map. The old texture-cached procedural vegetation remains a loading/error fallback.
 
-Crowds are stylized procedural figures, rendered as bounded GPU instances instead of being evaluated inside every scenery ray sample. Animated joints and orientation are computed before fragment tracing; shared depth preserves occlusion between people and scenery. Bounds account for seated/standing poses and props without changing outfits or animations. Stage lookups and atmospheric beam setup are reused until rays cross a stage-cell boundary. Rays above the 23 m geometry bound skip forest searches while retaining their atmospheric samples. Roamers follow precomputed stage-and-trail routes rather than free-roaming AI. Crowd geometry renders within 55 metres, with the nearest eight roaming people drawn; test crowd-heavy views on actual phones before publishing.
+Crowds use stylized Blender meshes driven by the existing animated joints, with shared depth preserving occlusion between people and scenery. Segmented limbs are not a high-resolution blended-skin rig. Spinner props still use bounded procedural instances; procedural bodies remain a loading/error fallback. Stage lookups and atmospheric beam setup are reused until rays cross a stage-cell boundary. Shallow ground rays that exhaust their march budget fall back to the flat-plane intersection, so distant terrain fades into haze rather than turning black. Roamers follow precomputed stage-and-trail routes rather than free-roaming AI; the nearest eight roaming people are drawn. Test crowd-heavy views on actual phones before publishing.
 
 Audio streams rather than fully decoding an entire album into WASM memory, but every configured nonempty track currently has an active looping media element while exploring. Browser decoder/network limits still apply to very large albums; virtualize distant streams if that becomes necessary. Reactive lighting updates at approximately 12 Hz and is smoothed in Web Audio.
 
