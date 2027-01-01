@@ -6,6 +6,7 @@ import { renderProbe, renderPerformance, actorRenderProbe, skyRenderProbe } from
 import { investigateRendering } from "./performance-investigation.mjs";
 import { environmentRenderProbe } from "./environment-probe.mjs";
 import { postRenderProbe } from "./post-probe.mjs";
+import { groundRenderProbe } from "./ground-probe.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const album = await (await fetch(`${baseURL}/album.json`)).json();
 const mediaCount = album.songs.filter(song => song.file || song.video).length;
@@ -214,6 +215,9 @@ run: try {
     break run;
   }
   const renderChecks = await evaluate(`(${renderProbe.toString()})()`);
+  const groundChecks = await evaluate(`(${groundRenderProbe.toString()})()`);
+  console.log("distant ground", groundChecks);
+  assert.ok(groundChecks.groundContinuesToHorizon && groundChecks.noGlErrors, "ground must fade into haze, not become black sky when ray steps run out");
   const environmentMetadata = await Bun.file("public/environment/meshes.json").json();
   const environmentChecks = await evaluate(`(${environmentRenderProbe.toString()})(${JSON.stringify(environmentMetadata)})`);
   console.log("Bloodshot/Blender vegetation", environmentChecks);

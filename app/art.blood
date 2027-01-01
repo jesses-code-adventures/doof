@@ -1003,6 +1003,13 @@ pub fn shader(near: bool) -> str {
         t+=clamp(h.x*.8,u_nearPass==1?.001:.016,3.0);
         if(t>stop) break;
     }
+    // Shallow rays can exhaust the march budget before reaching the flat ground.
+    if(u_nearPass==0 && !found && rd.y<0. && ro.y>0.) {
+        t=-ro.y/rd.y;
+        p=ro+rd*t;
+        cell=stageCell(p.xz);
+        mat=1.; found=true;
+    }
     // Refined hit positions give screen-resolution normals without four more scene marches.
     vec3 screenNormal=vec3(0,1,0);
     if(u_nearPass==1) {
