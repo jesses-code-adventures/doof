@@ -846,7 +846,9 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
     }
     if(mat>8.5 && mat<9.5) {
         vec3 m=music(c.z);
-        return lightColor(c.z,-.8+.2*m.y)*(.4+16.*m.x+5.*m.y+4.*m.z);
+        float strength=.4+16.*m.x+5.*m.y+4.*m.z;
+        // Keep the palette accent and roll off power before filmic grading bleaches it white.
+        return lightColor(c.z,-1.)*(strength/(1.+strength*.5));
     }
     if(mat>6.5 && mat<8.5) {
         vec3 m=c.z>=0.?music(c.z):vec3(0);

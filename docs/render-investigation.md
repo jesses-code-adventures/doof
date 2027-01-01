@@ -56,6 +56,17 @@ illumination deliberately placed out of reach, changing red to green must
 still recolour the sail, portal frame and totem crowns; a coloured wash over
 an incorrectly fixed material cannot satisfy that check.
 
+The centre-back halo needed an additional check: its palette inputs changed,
+but unbounded emissive power drove the filmic grade almost to white. At peak
+test levels, warm and cool song palettes rendered as approximately
+`(249,250,250)` and `(250,249,249)`. Material 9 now keeps the complementary
+palette accent fixed while music controls a softly bounded emission level,
+also avoiding a base/complement blend towards grey. The same samples render
+as `(163,183,196)` and `(191,175,165)`. Ring-mesh GPU tests cover four real
+album colours at silent, moderate and peak band levels, requiring distinct
+colour, retained saturation and a visible brightness response. The shared
+material fix covers both Blender lights and procedural loading fallbacks.
+
 The earlier measurements below are retained for comparison.
 
 ## December 2026 environment checkpoint

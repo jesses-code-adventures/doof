@@ -91,6 +91,9 @@ The canvas material shares the fallback renderer's palette calculation.
 The portal includes its palette-driven inner light frame, just as the
 procedural design did. Geometry/style selection never restricts song colours,
 section overrides, the six lighting looks or the three crowd modes.
+Emissive rings retain the complementary palette accent while music changes
+brightness; power rolls off before filmic grading so loud passages do not
+bleach every ring to white.
 
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report

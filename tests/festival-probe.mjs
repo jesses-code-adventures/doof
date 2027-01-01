@@ -9,7 +9,7 @@ export function festivalRenderProbe(metadata) {
     renderbuffer: gl.getParameter(gl.RENDERBUFFER_BINDING), depth: gl.getParameter(gl.DEPTH_CLEAR_VALUE),
     color: gl.getParameter(gl.COLOR_CLEAR_VALUE),
   };
-  const names = ["u_eye","u_look","u_resolution","u_pixels","u_model","u_videoStage","u_stageCount","u_stages[0]","u_stageBasis[0]","u_colors[0]","u_secondary[0]","u_music[0]","u_rhythm[0]"];
+  const names = ["u_eye","u_look","u_resolution","u_pixels","u_model","u_videoStage","u_stageCount","u_stages[0]","u_stageBasis[0]","u_colors[0]","u_secondary[0]","u_music[0]","u_rhythm[0]","u_reactive"];
   const uniforms = programs.map(p=>names.map(name=>{
     const loc=gl.getUniformLocation(p,name);
     return loc ? gl.getUniform(p,loc) : null;
@@ -87,6 +87,24 @@ export function festivalRenderProbe(metadata) {
            images[1].slice(i,i+3).some((v,c)=>Math.abs(v-images[2][i+c])>3)) changed++;
       return {model,visible:images.every(visible),changed};
     });
+    const haloColours=[];
+    gl.uniform4f(gl.getUniformLocation(staticProgram,"u_stages[0]"),0,0,0,1);
+    gl.uniform1f(gl.getUniformLocation(staticProgram,"u_reactive"),1);
+    for(const level of [0,.25,1]) {
+      const colours=[];
+      for(const rgb of [[242,173,109],[119,184,214],[155,141,224],[250,44,0]]) {
+        gl.uniform4fv(gl.getUniformLocation(staticProgram,"u_colors[0]"),[...rgb.map(v=>v/255),1]);
+        gl.uniform4f(gl.getUniformLocation(staticProgram,"u_music[0]"),0,level,level,level);
+        const pixels=draw(4),mean=[0,0,0];
+        let count=0;
+        for(let i=0;i<pixels.length;i+=4) if(pixels[i+3]===255) {
+          count++;
+          for(let c=0;c<3;c++) mean[c]+=pixels[i+c];
+        }
+        colours.push({input:rgb,mean:mean.map(v=>Math.round(v/Math.max(1,count))),count});
+      }
+      haloColours.push({level,colours});
+    }
     return {
       allMeshesVisible:meshes.every(Boolean),
       seatedMoves:moves(0),dancerMoves:moves(2),walkerMoves:moves(3),
@@ -99,6 +117,11 @@ export function festivalRenderProbe(metadata) {
       portalPaletteRim:paletteStyles[1].changed>20,
       totemPaletteCrowns:paletteStyles[2].changed>4,
       paletteDiagnostics:paletteStyles,
+      haloRecoloursAtPeak:haloColours.at(-1).colours[0].mean.some((v,c)=>Math.abs(v-haloColours.at(-1).colours[1].mean[c])>15),
+      haloKeepsColour:haloColours.every(sample=>sample.colours.every(({mean,count})=>count>0 && Math.max(...mean)-Math.min(...mean)>=16)),
+      haloMusicBrightness:haloColours[0].colours.every(({mean},i)=>
+        haloColours.at(-1).colours[i].mean.reduce((sum,v,c)=>sum+v-mean[c],0)>60),
+      haloDiagnostics:JSON.stringify(haloColours),
       noGlErrors:gl.getError()===0,
     };
   } finally {
