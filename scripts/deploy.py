@@ -214,7 +214,7 @@ def package_release(dist, out):
     keys, visiting = {}, set()
     files = {}
     for path in sorted(dist.rglob("*")):
-        if not path.is_file() or path.name in ("index.html", "_headers"):
+        if not path.is_file() or path.name in ("index.html", "_headers", ".bw-manifest"):
             continue
         relative = path.relative_to(dist)
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"

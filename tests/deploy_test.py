@@ -128,6 +128,7 @@ class Deployment(unittest.TestCase):
         (dist / "world.wasm").write_bytes(b"test wasm")
         (dist / "platform.js").write_text("// test")
         (dist / "index.html").write_text('<div data-bw-src="/world.wasm"></div><script src="/platform.js"></script>')
+        (dist / ".bw-manifest").write_text("# bw-manifest v1\nindex.html\nworld.wasm\nplatform.js\n")
         (dist / "old.mp4").write_bytes(b"stale media")
         objects = deploy.package_release(dist, out)
         self.assertEqual(len(objects), 3)
