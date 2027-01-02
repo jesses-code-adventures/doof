@@ -69,6 +69,7 @@ test "camera height adds terrain to walking jumping and seated eye offsets" {
     s.playing_game = .Some(0u64)
     assert std.f32.abs(camera_height(s) - floor - 1.18) < 0.00001
     assert shader(false).contains("groundMarch") && shader(false).contains("u_height")
+    assert shader(false).contains("stageLight") && shader(false).contains("1.-smoothstep(24.,60.")
     assert !shader(false).contains("for(int i=0;i<112") && !shader(false).contains("groundRay")
     assert terrain_byte(-9.0) == 0u8 && terrain_byte(9.0) == 255u8 && terrain_byte(0.0) == 128u8
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"},{"title":"E"},{"title":"F"}]}"#)
@@ -80,4 +81,18 @@ test "camera height adds terrain to walking jumping and seated eye offsets" {
     }
     assert festival_vertex(false).contains("groundHeight(a_instance.xy)")
     assert !festival_shader(false).contains("if(v_world.y<0.)")
+}
+
+test "ground blends smoothly across song area boundaries" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"},{"title":"E"},{"title":"F"}]}"#)
+    for i in 0..s.stages.len() {
+        for j in 0..s.stages.len() {
+            if i >= j { continue }
+            let a = s.stages[i].center; let b = s.stages[j].center
+            let mid = Point { x: (a.x + b.x) * 0.5, z: (a.z + b.z) * 0.5 }
+            let h = ground_height(mid, s.stages, s.camps)
+            assert std.f32.abs(ground_height(Point { x: mid.x + 0.1, z: mid.z }, s.stages, s.camps) - h) < 0.08
+            assert std.f32.abs(ground_height(Point { x: mid.x, z: mid.z + 0.1 }, s.stages, s.camps) - h) < 0.08
+        }
+    }
 }
