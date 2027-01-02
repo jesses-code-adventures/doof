@@ -392,6 +392,34 @@ for piece in ("Pawn","Knight","Bishop","Rook","Queen","King"):
                 oval("Queen crown point",(.021*math.cos(angle),.148,.021*math.sin(angle)),(.006,.012,.006),CREAM,24)
     finish("Chess "+piece.lower())
 
+# A felt-topped Reversi table and a narrow hand-carved Kalah tray, not chess reskins.
+cube("Reversi table top",(0,.73,0),(.57,.05,.57),WOOD,4,.03)
+for x in (-.45,.45):
+    for z in (-.45,.45):
+        rod("Reversi table leg",(x,.02,z),(x,.71,z),.045,WOOD,4)
+cube("Reversi board rim",(0,.79,0),(.43,.012,.43),(.42,.27,.13),6,.012)
+cube("Green felt",(0,.804,0),(.40,.002,.40),(.08,.23,.17),6,0)
+for line in range(9):
+    a=-.4+line*.1
+    cube("Reversi grid",(a,.807,0),(.001,.001,.4),(.24,.38,.28),6,0)
+    cube("Reversi grid",(0,.807,a),(.4,.001,.001),(.24,.38,.28),6,0)
+finish("Reversi table")
+rod("Turned Reversi disc",(0,.004,0),(0,.019,0),.039,CREAM,24)
+finish("Reversi disc")
+
+cube("Mancala tray",(0,.77,0),(.71,.05,.36),(.43,.27,.12),4,.055)
+for x in (-.54,.54):
+    for z in (-.25,.25):
+        rod("Mancala trestle leg",(x,.02,z),(x,.72,z),.045,WOOD,4)
+for row in (-1,1):
+    for col in range(6):
+        oval("Carved pit",((col-2.5)*.16,.813,row*.15),(.068,.008,.095),(.12,.095,.055),6)
+for x in (-.59,.59):
+    oval("Carved store",(x,.813,0),(.072,.008,.24),(.12,.095,.055),6)
+finish("Mancala table")
+oval("River seed",(0,.007,0),(.014,.009,.011),(.54,.62,.44),6)
+finish("Mancala stone")
+
 # Export evaluated bevels, text and smooth split normals in the existing validated mesh format.
 vertices, indices, ranges = array.array("f"), array.array("I"), []
 unique = {}
@@ -419,7 +447,7 @@ for objects in models:
                 indices.append(unique[values])
         evaluated.to_mesh_clear()
     ranges.append([start,len(indices)-start])
-assert len(models)==28 and len(vertices)//12<1000000
+assert len(models)==32 and len(vertices)//12<1000000
 assert all(c>0 and c%3==0 for _,c in ranges)
 assert all(math.isfinite(v) for v in vertices)
 OUTPUT.mkdir(exist_ok=True)
@@ -452,7 +480,11 @@ for model, objects in enumerate(models):
     elif model==19: offset = Vector((-16,0,1))
     elif model==20: offset = Vector((-8,0,9))
     elif model==21: offset = Vector((-5,0,4))
-    elif model>21: offset = Vector((-5+(model-24.5)*.10,.80,4))
+    elif 21<model<28: offset = Vector((-5+(model-24.5)*.10,.80,4))
+    elif model==28: offset = Vector((-2,0,4))
+    elif model==29: offset = Vector((-2,.81,4))
+    elif model==30: offset = Vector((1,0,4))
+    elif model==31: offset = Vector((1,.82,4))
     for obj in objects:
         transform = Matrix.Translation(cv(offset))
         bone = obj["festival_bone"]
@@ -489,6 +521,7 @@ for name,eye,target,lens in [
     ("Lighting inspection",(2.5,5.8,2),(4.5,4.9,-1.4),55),
     ("Camping inspection",(-22,6,-4),(-13,1,6),43),
     ("Chess inspection",(-3.6,1.8,6),(-5,.7,4),48),
+    ("Table games inspection",(1.3,2.8,6),(-.5,.65,4),48),
 ]:
     bpy.ops.object.camera_add(location=cv(eye))
     preview = bpy.context.object

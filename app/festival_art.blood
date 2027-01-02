@@ -65,15 +65,35 @@ pub fn festival_instances(s: State, model: u64, visible: Vec<u64>, actors: Vec<A
     } else {
         for game in s.games {
             if distance(game.pos, s.pos) > 65.0 { continue }
-            if model == 21u64 {
+            if game.kind == .Chess && model == 21u64 {
                 festival_instance(mut bytes, game.pos, game.yaw, 1.0, [0.0, -1.0, game.stage.to_f32(), 0.0])
-            } else {
+            } else if game.kind == .Chess && model >= 22u64 && model < 28u64 {
                 for square in 0..64u64 {
                     let piece = s.chess.position.board[square]
                     if chess_abs(piece).to_u64() != model - 21u64 { continue }
                     let black = piece < 0i32
                     let pos = game_point(game, ((square % 8u64).to_f32() - 3.5) * 0.10, ((square / 8u64).to_f32() - 3.5) * 0.10)
                     festival_instance(mut bytes, pos, game.yaw + (if black { std.f32.PI } else { 0.0 }), 1.0, [0.80, -1.0, if black { 1.0 } else { 0.0 }, 0.0])
+                }
+            } else if game.kind == .Reversi && model == 28u64 || game.kind == .Mancala && model == 30u64 {
+                festival_instance(mut bytes, game.pos, game.yaw, 1.0, [0.0, -1.0, game.stage.to_f32(), 0.0])
+            } else if game.kind == .Reversi && model == 29u64 {
+                for square in 0..64u64 {
+                    let disc = s.reversi.position.board[square]
+                    if disc == 0i32 { continue }
+                    let pos = game_point(game, ((square % 8u64).to_f32() - 3.5) * 0.10, ((square / 8u64).to_f32() - 3.5) * 0.10)
+                    festival_instance(mut bytes, pos, game.yaw, 1.0, [0.811, -1.0, if disc > 0i32 { 1.0 } else { 0.0 }, 0.0])
+                }
+            } else if game.kind == .Mancala && model == 31u64 {
+                for pit in 0..14u64 {
+                    let x = if pit == 6u64 { 0.59 } else if pit == 13u64 { -0.59 }
+                        else if pit < 6u64 { (pit.to_f32() - 2.5) * 0.16 } else { (9.5 - pit.to_f32()) * 0.16 }
+                    let z = if pit == 6u64 || pit == 13u64 { 0.0 } else if pit < 6u64 { 0.15 } else { -0.15 }
+                    for stone in 0..s.mancala.position.board[pit].to_u64() {
+                        let dx = (hash(pit.to_f32(), stone.to_f32() + 18.0) - 0.5) * 0.075
+                        let dz = (hash(pit.to_f32(), stone.to_f32() + 42.0) - 0.5) * (if pit == 6u64 || pit == 13u64 { 0.37 } else { 0.13 })
+                        festival_instance(mut bytes, game_point(game, x + dx, z + dz), stone.to_f32(), 1.0, [0.827 + (stone / 8u64).to_f32() * 0.008, -1.0, 0.0, 0.0])
+                    }
                 }
             }
         }

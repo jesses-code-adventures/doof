@@ -27,7 +27,11 @@
     "Chess bishop",
     "Chess rook",
     "Chess queen",
-    "Chess king"
+    "Chess king",
+    "Reversi table",
+    "Reversi disc",
+    "Mancala table",
+    "Mancala stone"
   ],
   "ranges": [
     [
@@ -141,6 +145,22 @@
     [
       369666,
       1188
+    ],
+    [
+      370854,
+      1860
+    ],
+    [
+      372714,
+      132
+    ],
+    [
+      372846,
+      5892
+    ],
+    [
+      378738,
+      144
     ]
   ]
 }
