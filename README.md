@@ -23,8 +23,8 @@ export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 ```
 
 - **Desktop:** WASD / arrows to walk; mouse to look; Q/E to turn; **Space to jump**; Escape or Pause for settings. Click the world to recapture the mouse. Drag to look when pointer lock is unavailable. Walk up to a food truck and press **E** to buy; click to eat or drink.
-- **Stage video:** within 30 m of a video stage, press **F** for fullscreen; **F** or **Escape** returns to the world.
-- **Touch:** left thumb pad to walk, drag the world with the other thumb to look.
+- **Stage video:** within 30 m of a video stage, tap **Fullscreen video** or press **F**; use the player's **Done/back** control, **F** or **Escape** to return.
+- **Touch:** left thumb pad to walk, drag the world with the other thumb to look/turn, and tap **Jump**. Nearby **Buy**, **Eat/Drink**, and **Sit down & play** buttons replace keyboard shortcuts. Tap board pieces/squares/pits to play; close the game (**×**) to stand up. The top-right pause button opens settings, controls, and the stage directory.
 - Volume and mute are always visible and also available while paused. Volume is remembered locally.
 - Pause stops playback without resetting tracks. Switching tabs or windows keeps audio playing; movement controls clear and hidden-tab rendering sleeps.
 - The pause menu has a clearing directory for directly visiting a stage, and a lower-resolution setting. Nearby detail keeps that quality under load; only the distant view scales down automatically. The HUD stays sharp and crowd motion stays on.
@@ -193,7 +193,7 @@ The configured BPMs are **134, 100.0252, 135, 138, 78, 164** in album order. Col
 
 ## Food trucks
 
-Four vans are parked beside the first few stages: **pies & sausage rolls**, **Nepalese curry**, **egg-and-bacon rolls**, and **cold beer**. Buying is free—no money. Walk up to a van, press **E** to buy, then **click** with the mouse captured, or use the HUD's eat/drink button. Your hand visibly holds the item: each bite removes food, and each sip lowers the beer and foam. Food has four bites; beer has five sips. Finished items disappear. The hand/item is a lightweight SVG overlay, not extra ray-marched geometry; dragging to look still works while holding it. The pie van alternates between a pie and a sausage roll. Trucks are stylized lit vans with a glowing sign; the beer van is stocked with drinks only.
+Four vans are parked beside the first few stages: **pies & sausage rolls**, **Nepalese curry**, **egg-and-bacon rolls**, and **cold beer**. Buying is free—no money. Walk up to a van, tap **Buy** or press **E**, then use the HUD's **Eat/Drink** button (or click with the mouse captured). Your hand visibly holds the item: each bite removes food, and each sip lowers the beer and foam. Food has four bites; beer has five sips. Finished items disappear. The hand/item is a lightweight SVG overlay, not extra ray-marched geometry; dragging to look still works while holding it. The pie van alternates between a pie and a sausage roll. Trucks are stylized lit vans with a glowing sign; the beer van is stocked with drinks only.
 
 ## Campsites
 

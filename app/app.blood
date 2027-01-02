@@ -89,7 +89,7 @@ pub struct State {
 }
 
 @derive(Eq)
-pub enum Msg { Enter, Pause, Volume, Mute, Quality, Lighting, Bite, PlayGame, LeaveGame, ChessSquare(u64), ChessPromote(i32), ChessNew, ChessConfirm, ChessCancel, TableMove(u64), TableNew, TableConfirm, TableCancel, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp, Host(str), Value(str) }
+pub enum Msg { Enter, Pause, Volume, Mute, Quality, Lighting, Buy, Bite, Jump, PlayGame, LeaveGame, ChessSquare(u64), ChessPromote(i32), ChessNew, ChessConfirm, ChessCancel, TableMove(u64), TableNew, TableConfirm, TableCancel, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp, Host(str), Value(str) }
 
 pub fn new_state(raw: str) -> State {
     let a = parse_album(raw) catch { BadConfig { message } =>
@@ -194,7 +194,19 @@ pub fn on(mut s: State, move msg: Msg, ev: Event, mut cmds: web.Cmds<Msg>) -> bo
         .Enter => enter(mut s, mut cmds),
         .Pause => pause(mut s, mut cmds),
         .Mute => { s.muted = !s.muted; sound(s, mut cmds) },
-        .Bite => { if s.entered && !s.paused { bite(mut s) } },
+        .Buy => {
+            if s.entered && !s.paused && !s.fullscreen && s.playing_game is .None && s.food is .None && nearest_truck(s.pos, s.trucks) is .Some(i) {
+                let item_kind = food_kind(s.trucks[i].kind, s.food_buys)
+                s.food_buys += 1u64
+                s.food = .Some(Food { kind: item_kind, bites: bites_for(item_kind) })
+            }
+        },
+        .Bite => { if s.entered && !s.paused && !s.fullscreen && s.playing_game is .None { bite(mut s) } },
+        .Jump => {
+            if s.entered && !s.paused && !s.fullscreen && s.playing_game is .None && s.jump_height == 0.0 && s.jump_velocity == 0.0 {
+                s.jump_velocity = 5.4
+            }
+        },
         .PlayGame => {
             if sit_at_game(mut s) { port(mut cmds, r#"{"kind":"stage-game","open":true}"#); sound(s, mut cmds) }
         },
@@ -259,10 +271,10 @@ pub fn on(mut s: State, move msg: Msg, ev: Event, mut cmds: web.Cmds<Msg>) -> bo
         .Down => {
             let p = PointerEvent.parse(ev.value)
             if p.touch { s.locked = false }
-            if s.playing_game is .Some(_) { return false }
+            if !s.entered || s.fullscreen || s.playing_game is .Some(_) { return false }
             if !s.paused && s.locked && s.food is .Some(_) {
                 bite(mut s)
-            } else if !s.paused && !s.locked {
+            } else if !s.paused && !s.locked && !s.dragging {
                 s.dragging = true; s.drag_id = p.pointer_id
                 s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
                 capture_pointer(mut cmds, "#world", p.pointer_id, true)
@@ -270,18 +282,21 @@ pub fn on(mut s: State, move msg: Msg, ev: Event, mut cmds: web.Cmds<Msg>) -> bo
         },
         .Move => {
             let p = PointerEvent.parse(ev.value)
-            if s.dragging && p.pointer_id == s.drag_id && !s.locked && !s.paused {
+            if s.dragging && p.pointer_id == s.drag_id && !s.locked && !s.paused && !s.fullscreen {
                 look(mut s, p.client_x.to_f32() - s.drag_x, p.client_y.to_f32() - s.drag_y)
                 s.drag_x = p.client_x.to_f32(); s.drag_y = p.client_y.to_f32()
             }
         },
         .Up => {
-            capture_pointer(mut cmds, "#world", s.drag_id, false)
-            s.dragging = false
+            let p = PointerEvent.parse(ev.value)
+            if s.dragging && p.pointer_id == s.drag_id {
+                s.dragging = false
+                capture_pointer(mut cmds, "#world", s.drag_id, false)
+            }
         },
         .JoyDown | .JoyMove => {
             let p = PointerEvent.parse(ev.value)
-            if !s.paused && s.playing_game is .None && (msg is .JoyDown && !s.joy_active || s.joy_active && p.pointer_id == s.joy_id) {
+            if s.entered && !s.paused && !s.fullscreen && s.playing_game is .None && (msg is .JoyDown && !s.joy_active || s.joy_active && p.pointer_id == s.joy_id) {
                 s.joy_active = true; s.joy_id = p.pointer_id
                 let x = (p.x.to_f32() / std.f32.max(1.0, p.width.to_f32()) - 0.5) * 2.0
                 let z = (0.5 - p.y.to_f32() / std.f32.max(1.0, p.height.to_f32())) * 2.0
@@ -442,12 +457,8 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         }
         if s.playing_game is .Some(_) { return false }
         // E buys from a nearby food truck; otherwise it keeps turning right.
-        if (key == "KeyE" || key == "e" || key == "E") && down && !k.repeat && s.entered && !s.paused && s.food is .None && s.near_truck is .Some(i) {
-            let buy = s.food_buys
-            s.food_buys += 1u64
-            let item_kind = food_kind(s.trucks[i].kind, buy)
-            s.food = .Some(Food { kind: item_kind, bites: bites_for(item_kind) })
-            return true
+        if (key == "KeyE" || key == "e" || key == "E") && down && !k.repeat && s.entered && !s.paused && s.food is .None && nearest_truck(s.pos, s.trucks) is .Some(_) {
+            return on(mut s, .Buy, Event.empty(), mut cmds)
         }
         if s.paused { return false }
         match key {
@@ -458,9 +469,7 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             "KeyQ" | "q" | "Q" => s.turn_left = down,
             "KeyE" | "e" | "E" => s.turn_right = down,
             "Space" | " " => {
-                if down && !k.repeat && s.entered && !s.fullscreen && s.jump_height == 0.0 && s.jump_velocity == 0.0 {
-                    s.jump_velocity = 5.4
-                }
+                if down && !k.repeat { return on(mut s, .Jump, Event.empty(), mut cmds) }
             },
             "KeyF" | "f" | "F" => {
                 if down && !k.repeat && s.screen_stage is .Some(_) {
@@ -529,7 +538,9 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             // Only a foreground release is a pause gesture, not switching tabs or entering fullscreen.
             if was_locked && p.data == "0" && !s.fullscreen && s.playing_game is .None { pause(mut s, mut cmds); return true }
         } else if p.event == "fullscreen" {
-            s.fullscreen = p.data == "1"; return false
+            s.fullscreen = p.data == "1"
+            if s.fullscreen { clear_input(mut s) }
+            return true
         } else if p.event == "error" {
             s.error = p.data.clone(); return true
         } else if p.event == "clocks" {

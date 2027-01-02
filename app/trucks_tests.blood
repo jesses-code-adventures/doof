@@ -59,3 +59,38 @@ test "captured clicks and the eat button consume, dragging and pausing do not" {
     let _ = on(mut s, .Down, Event.empty(), mut cmds)
     assert s.food == .Some(Food { kind: 0u64, bites: 2u8 })
 }
+
+test "buy button and E share nearby purchases without replacing held food" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"}]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    s.entered = true; s.paused = false
+    for truck in s.trucks {
+        s.pos = truck.pos
+        let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+        assert s.food == .Some(Food { kind: food_kind(truck.kind, s.food_buys - 1u64), bites: bites_for(food_kind(truck.kind, s.food_buys - 1u64)) })
+        let held = s.food; let buys = s.food_buys
+        let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+        assert s.food == held && s.food_buys == buys
+        s.food = .None
+        let _ = notify(mut s, HOST_WINDOW_KEY.to_u32(), 2u32, "e\tKeyE\t0\t0", mut cmds)
+        assert s.food == .Some(Food { kind: food_kind(truck.kind, buys), bites: bites_for(food_kind(truck.kind, buys)) })
+        assert !s.turn_right
+        s.food = .None
+    }
+    s.pos = s.trucks[0u64].pos
+    s.paused = true
+    let buys = s.food_buys
+    let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+    s.paused = false; s.fullscreen = true
+    let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+    s.fullscreen = false; s.playing_game = .Some(0u64)
+    let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+    s.playing_game = .None; s.entered = false
+    let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+    s.entered = true
+    s.pos = Point { x: 10000.0, z: 10000.0 }; s.near_truck = .Some(0u64)
+    let _ = on(mut s, .Buy, Event.empty(), mut cmds)
+    assert s.food is .None && s.food_buys == buys
+    assert food_hint(Food { kind: 4u64, bites: 5u8 }) == "Drink · 5 sips left"
+    assert food_hint(Food { kind: 0u64, bites: 4u8 }) == "Eat · 4 bites left"
+}

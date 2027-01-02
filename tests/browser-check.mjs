@@ -560,9 +560,10 @@ run: try {
     await walkTo(front.x, front.z, 0.18);
     await walkTo(front.x + Math.cos(yaw) * side, front.z + Math.sin(yaw) * side);
     await walkTo(tx, tz, 2.8);
-    await wait("document.querySelector('.food-hud kbd')?.textContent === 'E'");
+    await wait("document.querySelector('#buy-food')");
     for (const kind of truck === 0 ? [0, 1] : [truck + 1]) {
-      await key("KeyE", true); await key("KeyE", false);
+      if (kind === 0 || kind === 4) await click("#buy-food");
+      else { await key("KeyE", true); await key("KeyE", false); }
       await wait(`document.querySelector("#held-food")?.dataset.kind === "${kind}"`);
       const servings = kind === 4 ? 5 : 4;
       const initial = await evaluate(`(() => {

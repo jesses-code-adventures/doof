@@ -44,7 +44,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         }
         v.el("canvas") { v =>
             v.attr("id", "world"); v.attr("tabindex", "0")
-            v.attr("aria-label", "Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. E near a game to sit down. Space to jump. F for video fullscreen near a screen. Escape to stand up or pause.")
+            v.attr("aria-label", "Australian bush at night. Drag to look. Use the walking pad or WASD / arrows to move. Nearby actions have buttons. All controls are listed in Pause and settings.")
         }
         if playing_kind(s, .Reversi) { table_view(s, .Reversi, s.reversi, mut v) }
         else if playing_kind(s, .Mancala) { table_view(s, .Mancala, s.mancala, mut v) }
@@ -71,7 +71,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 if s.entered {
                     v.el("button") { v =>
                         v.class("quiet-button icon-button"); v.attr("type", "button")
-                        v.on_click(.Pause); v.attr("aria-label", "Pause and open settings"); v.attr("title", "Pause · Esc")
+                        v.on_click(.Pause); v.attr("aria-label", "Pause and open settings"); v.attr("title", "Pause")
                         v.el("svg") { v =>
                             v.attr("viewBox", "0 0 20 20")
                             v.attr("fill", "none"); v.attr("stroke", "currentColor")
@@ -103,28 +103,50 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.span { v => v.class("location-name"); v.text(s.album.songs[s.nearby].title.clone()) }
             }
         }
-        if s.entered && !s.paused && s.playing_game is .None {
+        if s.entered && !s.paused && !s.fullscreen && s.playing_game is .None {
             if s.food is .Some(food) {
                 held_food(food, mut v)
-                v.div { v =>
-                    v.class("food-hud")
-                    v.span { v => v.text(food_name(food.kind)) }
+            }
+            v.div { v =>
+                v.class("world-actions")
+                if s.food is .Some(food) {
+                    v.div { v =>
+                        v.class("food-hud")
+                        v.span { v => v.text(food_name(food.kind)) }
+                        v.el("button") { v =>
+                            v.attr("id", "eat-food"); v.attr("type", "button"); v.class("food-hint"); v.on_click(.Bite)
+                            v.text(food_hint(food))
+                        }
+                    }
+                } else if s.near_truck is .Some(i) {
                     v.el("button") { v =>
-                        v.attr("type", "button"); v.class("food-hint"); v.on_click(.Bite)
-                        v.text(food_hint(food))
+                        v.attr("id", "buy-food"); v.attr("type", "button"); v.class("game-hint"); v.on_click(.Buy)
+                        v.el("kbd") { v => v.class("keyboard-hint"); v.attr("aria-hidden", "true"); v.text("E · ") }
+                        v.text("Buy ${truck_menu(s.trucks[i].kind)}")
                     }
                 }
-            } else if s.near_truck is .Some(i) {
-                v.div { v =>
-                    v.class("food-hud")
-                    v.el("kbd") { v => v.text("E") }
-                    v.span { v => v.text("buy: ${truck_menu(s.trucks[i].kind)}") }
+                if nearby_game(s) is .Some(game_index) {
+                    v.el("button") { v =>
+                        v.attr("id", "play-game"); v.attr("type", "button"); v.class("game-hint"); v.on_click(.PlayGame)
+                        v.el("kbd") { v => v.class("keyboard-hint"); v.attr("aria-hidden", "true"); v.text("E · ") }
+                        v.text("Sit down & play ${game_name(s.games[game_index].kind)}")
+                    }
                 }
             }
-            if nearby_game(s) is .Some(game_index) {
+            v.div { v =>
+                v.class("world-tools")
+                if s.screen_stage is .Some(_) {
+                    v.el("button") { v =>
+                        v.attr("id", "video-fullscreen"); v.attr("type", "button"); v.class("game-hint")
+                        v.el("kbd") { v => v.class("keyboard-hint"); v.attr("aria-hidden", "true"); v.text("F · ") }
+                        v.text("Fullscreen video")
+                    }
+                }
                 v.el("button") { v =>
-                    v.attr("id", "play-game"); v.attr("type", "button"); v.class("game-hint"); v.on_click(.PlayGame)
-                    v.text("E · Sit down & play ${game_name(s.games[game_index].kind)}")
+                    v.attr("id", "jump"); v.attr("type", "button"); v.class("game-hint touch-only"); v.on_click(.Jump)
+                    // Pointer-down also works while another thumb is holding the walking pad.
+                    v.on(web.POINTER_DOWN) { e => if e.button == 0u8 { .Some(.Jump) } else { .None } }
+                    v.text("Jump")
                 }
             }
         }
@@ -150,7 +172,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             v.div { v =>
                 v.class("menu-heading")
                 v.h2 { v => v.text("Paused") }
-                v.el("kbd") { v => v.text("esc") }
+                v.el("kbd") { v => v.class("keyboard-hint"); v.text("esc") }
             }
             v.div { v =>
                 v.class("setting-row")
@@ -190,6 +212,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.p { v => v.text("Look"); v.span { v => v.text("Mouse / drag") } }
                     v.p { v => v.text("Turn"); v.el("kbd") { v => v.text("Q / E") } }
                     v.p { v => v.text("Buy / sit at game"); v.el("kbd") { v => v.text("E nearby") } }
+                    v.p { v => v.text("Eat / drink"); v.span { v => v.text("Click world / item button") } }
                     v.p { v => v.text("Jump"); v.el("kbd") { v => v.text("Space") } }
                     v.p { v => v.text("Video fullscreen"); v.el("kbd") { v => v.text("F") } }
                     v.p { v => v.text("Stand up / pause"); v.el("kbd") { v => v.text("Esc") } }
@@ -198,6 +221,12 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.class("touch-controls")
                     v.p { v => v.text("Move"); v.span { v => v.text("Left pad") } }
                     v.p { v => v.text("Look"); v.span { v => v.text("Drag") } }
+                    v.p { v => v.text("Buy / eat / drink / play"); v.span { v => v.text("Tap the nearby action") } }
+                    v.p { v => v.text("Jump"); v.span { v => v.text("Jump button") } }
+                    v.p { v => v.text("Video fullscreen"); v.span { v => v.text("Video button · Done to return") } }
+                    v.p { v => v.text("Board games"); v.span { v => v.text("Tap a piece / square / pit") } }
+                    v.p { v => v.text("Stand up"); v.span { v => v.text("Close the game (×)") } }
+                    v.p { v => v.text("Pause / settings"); v.span { v => v.text("Top-right pause button") } }
                 }
             }
             v.el("button") { v =>

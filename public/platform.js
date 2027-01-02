@@ -182,12 +182,37 @@ function focusGame(rig) {
   });
 }
 
+function videoFullscreen(rig) {
+  return !!rig.videoEl && (document.fullscreenElement === rig.videoEl || rig.videoEl.webkitDisplayingFullscreen === true);
+}
+
 function fullscreen(rig, on) {
-  if (on) {
-    rig.ctx.push("fullscreen", "1");
-    rig.videoEl.requestFullscreen().catch(() => rig.ctx.push("fullscreen", "0"));
-  } else if (document.fullscreenElement === rig.videoEl) {
-    document.exitFullscreen().catch(() => rig.ctx.push("fullscreen", "1"));
+  const video = rig.videoEl;
+  if (!video) return;
+  try {
+    if (on) {
+      const request = video.requestFullscreen || video.webkitEnterFullscreen;
+      if (!request) return error(rig, "Fullscreen video is unavailable in this browser.");
+      rig.ctx.push("fullscreen", "1");
+      request.call(video)?.catch?.(() => rig.ctx.push("fullscreen", "0"));
+    } else if (document.fullscreenElement === video) {
+      document.exitFullscreen().catch(() => rig.ctx.push("fullscreen", "1"));
+    } else if (video.webkitDisplayingFullscreen) {
+      video.webkitExitFullscreen();
+    }
+  } catch {
+    rig.ctx.push("fullscreen", videoFullscreen(rig) ? "1" : "0");
+  }
+}
+
+function reportFullscreen(rig) {
+  const active = videoFullscreen(rig);
+  // Clear old mouse capture before ending fullscreen; its release is not a pause gesture.
+  if (!active) rig.ctx.push("lock", "0");
+  rig.ctx.push("fullscreen", active ? "1" : "0");
+  if (!active && !rig.paused) {
+    rig.el.querySelector("#world").focus({ preventScroll: true });
+    lock(rig);
   }
 }
 
@@ -212,16 +237,7 @@ const hook = {
       if (document.pointerLockElement === canvas) report();
       else setTimeout(report, 100);
     }, { signal });
-    document.addEventListener("fullscreenchange", () => {
-      const active = !!rig.videoEl && document.fullscreenElement === rig.videoEl;
-      // Clear old mouse capture before ending fullscreen; its release is not a pause gesture.
-      if (!active) ctx.push("lock", "0");
-      ctx.push("fullscreen", active ? "1" : "0");
-      if (!document.fullscreenElement && !rig.paused) {
-        canvas.focus({ preventScroll: true });
-        lock(rig);
-      }
-    }, { signal });
+    document.addEventListener("fullscreenchange", () => reportFullscreen(rig), { signal });
     document.addEventListener("mousemove", (ev) => {
       if (document.pointerLockElement === canvas && !rig.paused && !rig.gameActive)
         ctx.push("look", JSON.stringify({ dx: ev.movementX, dy: ev.movementY }));
@@ -231,6 +247,10 @@ const hook = {
     }, { signal });
     // Preserve the native gesture for Safari's autoplay rules, even if WASM's event lane is busy.
     el.addEventListener("click", (ev) => {
+      if (ev.target.closest("#video-fullscreen") && !rig.paused && !rig.gameActive && rig.videoVisible) {
+        // Mobile fullscreen also needs the original tap, not a queued WASM command.
+        fullscreen(rig, !videoFullscreen(rig));
+      }
       if (ev.target.closest("#enter, #resume, .volume") && rig.tracks.length) {
         if (!rig.paused || ev.target.closest("#enter, #resume")) play(rig);
       }
@@ -260,14 +280,14 @@ const hook = {
         // Fullscreen requires the native key gesture, not the queued WASM port.
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        if (!ev.repeat && rig.videoEl?.requestFullscreen) fullscreen(rig, document.fullscreenElement !== rig.videoEl);
+        if (!ev.repeat) fullscreen(rig, !videoFullscreen(rig));
         return;
       }
       if ((ev.key === "Escape" || ev.code === "Escape") && rig.started && !rig.paused) {
         // The same Escape must not both open the dialog and trigger its native cancel action.
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        if (document.fullscreenElement === rig.videoEl && rig.videoEl) fullscreen(rig, false);
+        if (videoFullscreen(rig)) fullscreen(rig, false);
         else if (!document.fullscreenElement) ctx.push("pause");
       }
     }, { capture: true, signal });
@@ -319,6 +339,10 @@ const hook = {
         media.loop = true;
         media.src = url.href;
         media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, media format, and CORS settings.`), { signal: rig.abort.signal });
+        if (stage.video) {
+          for (const name of ["webkitbeginfullscreen", "webkitendfullscreen"])
+            media.addEventListener(name, () => reportFullscreen(rig), { signal: rig.abort.signal });
+        }
         return { ...stage, media };
       });
     } else if (msg.kind === "start") {
@@ -330,7 +354,7 @@ const hook = {
       lock(rig);
     } else if (msg.kind === "video") {
       if (rig.videoEl) {
-        if (document.fullscreenElement === rig.videoEl) fullscreen(rig, false);
+        if (videoFullscreen(rig)) fullscreen(rig, false);
         rig.videoEl.removeAttribute("data-active");
       }
       const track = msg.visible ? rig.tracks[msg.stage] : null;
@@ -338,7 +362,7 @@ const hook = {
       rig.videoVisible = !!rig.videoEl;
       if (rig.videoEl) rig.videoEl.setAttribute("data-active", "");
     } else if (msg.kind === "video-fullscreen") {
-      if (rig.videoEl?.requestFullscreen) fullscreen(rig, msg.on);
+      fullscreen(rig, msg.on);
     } else if (msg.kind === "frame") {
       const changed = rig.paused !== msg.paused;
       rig.paused = msg.paused;

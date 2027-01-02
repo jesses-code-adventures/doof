@@ -81,6 +81,15 @@ const beforeEscape = messages.length;
 window.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape", code: "Escape" }));
 await Promise.resolve();
 assert.equal(messages.length, beforeEscape, "Escape belongs to the native/fullscreen media hook, not a second WASM key event");
+const buttonTarget = { closest: () => true };
+for (const name of ["keydown", "keyup"]) {
+  const event = Object.assign(new Event(name), { key: "w", code: "KeyW" });
+  Object.defineProperty(event, "target", { value: buttonTarget });
+  window.dispatchEvent(event);
+}
+await Promise.resolve();
+assert.equal(messages.length, beforeEscape + 1, "buttons must suppress gameplay keydown but still release previously held movement");
+assert.deepEqual(messages.at(-1), { kind: 3, req: 3, payload: "w\tKeyW\t0\t0\t0" });
 send({ kind: "raf" });
 window.dispatchEvent(new Event("pagehide"));
 assert.ok(destroyed && observer.disconnected && frames.size === 0);

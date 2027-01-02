@@ -48,3 +48,46 @@ test "touch can start looking with food while a desktop mouse is captured" {
     let _ = notify(mut s, HOST_POINTER.to_u32(), 1u32, "20,20,120,220,100,200,7,touch", mut cmds)
     assert s.yaw > 0.0 && !s.paused
 }
+
+test "walking looking and other fingers keep independent pointer ownership" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    s.entered = true; s.paused = false
+    let cmds = web.Cmds.new<Msg>()
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 3u32, "50,0,50,0,100,100,1,touch", mut cmds)
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 0u32, "10,20,110,220,100,200,2,touch", mut cmds)
+    assert s.joy_active && s.joystick.z == 1.0 && s.dragging && s.drag_id == 2u32
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 0u32, "30,20,130,220,100,200,3,touch", mut cmds)
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 2u32, "30,20,130,220,100,200,3,touch", mut cmds)
+    assert s.dragging && s.drag_id == 2u32 && s.drag_x == 110.0
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 1u32, "20,20,120,220,100,200,2,touch", mut cmds)
+    assert s.yaw > 0.0
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 5u32, "50,0,50,0,100,100,1,touch", mut cmds)
+    assert !s.joy_active && s.joystick.z == 0.0 && s.dragging
+    let _ = notify(mut s, HOST_POINTER.to_u32(), 2u32, "20,20,120,220,100,200,2,touch", mut cmds)
+    assert !s.dragging
+}
+
+test "touch jump uses the same exploration guards and fullscreen clears held movement" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    let _ = on(mut s, .Jump, Event.empty(), mut cmds)
+    assert s.jump_velocity == 0.0
+    s.entered = true; s.paused = false
+    s.joy_active = true; s.joystick.z = 1.0
+    let _ = on(mut s, .Jump, Event.empty(), mut cmds)
+    assert s.jump_velocity == 5.4 && s.joy_active && s.joystick.z == 1.0
+    walk(mut s, 0.05)
+    let velocity = s.jump_velocity
+    let _ = on(mut s, .Jump, Event.empty(), mut cmds)
+    assert s.jump_velocity == velocity
+    s.jump_height = 0.0; s.jump_velocity = 0.0; s.paused = true
+    let _ = on(mut s, .Jump, Event.empty(), mut cmds)
+    s.paused = false; s.playing_game = .Some(0u64)
+    let _ = on(mut s, .Jump, Event.empty(), mut cmds)
+    s.playing_game = .None; s.fullscreen = true
+    let _ = on(mut s, .Jump, Event.empty(), mut cmds)
+    assert s.jump_velocity == 0.0
+    s.forward = true; s.joy_active = true; s.joystick.z = 1.0; s.dragging = true
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nfullscreen\n1", mut cmds)
+    assert s.fullscreen && !s.forward && !s.joy_active && !s.dragging && s.joystick.z == 0.0
+}

@@ -88,7 +88,7 @@ export function mountPlatform(el, hook) {
       if (ev.isComposing || ev.keyCode === 229) return;
       // The platform owns Escape synchronously, including native fullscreen exit.
       if (ev.key === "Escape" || ev.code === "Escape") return;
-      if (ev.target.closest?.("input, button, summary, #stage-game")) return;
+      if (name === "keydown" && ev.target.closest?.("input, button, summary, #stage-game")) return;
       notify(3, req, `${ev.key}\t${ev.code}\t0\t${ev.repeat ? 1 : 0}\t0`);
     }, { signal });
   }

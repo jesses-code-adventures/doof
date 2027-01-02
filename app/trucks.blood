@@ -45,8 +45,8 @@ pub fn food_kind(truck_kind: u64, buy: u64) -> u64 {
 
 pub fn food_hint(food: Food) -> str {
     let unit = if is_drink(food.kind) { "sips" } else { "bites" }
-    let verb = if is_drink(food.kind) { "drink" } else { "eat" }
-    "${food.bites} $unit · click to $verb"
+    let verb = if is_drink(food.kind) { "Drink" } else { "Eat" }
+    "$verb · ${food.bites} $unit left"
 }
 
 pub fn bite(mut s: State) {
