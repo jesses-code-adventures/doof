@@ -77,6 +77,7 @@ pub struct State {
     pub dev: bool = false
     pub fps: f32 = 0.0
     pub screen_stage: Option<u64> = .None
+    pub video_failed: Vec<bool> = []
     pub fullscreen: bool = false
     pub error: str = ""
     pub meters: Vec<f32> = []
@@ -107,7 +108,8 @@ pub fn new_state(raw: str) -> State {
     let games = stage_game_layout(stages, paths, crowds, trucks, camps, roamers)
     let meters = Vec.filled<f32>(a.songs.len() * 3u64, 0.0)
     let clocks = Vec.filled<MediaClock>(a.songs.len(), MediaClock {})
-    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, roamers: move roamers, gathers: move gathers, trucks: move trucks, camps: move camps, games: move games, chess: new_chess(), meters: meters.clone(), target_meters: move meters, clocks: move clocks }
+    let video_failed = Vec.filled<bool>(a.songs.len(), false)
+    State { album: move a, stages: move stages, paths: move paths, crowds: move crowds, roamers: move roamers, gathers: move gathers, trucks: move trucks, camps: move camps, games: move games, chess: new_chess(), meters: meters.clone(), target_meters: move meters, clocks: move clocks, video_failed: move video_failed }
 }
 
 @derive(std.Json)
@@ -361,7 +363,7 @@ pub fn find_screen_stage(s: State) -> Option<u64> {
     let best = -1i64
     let dist = std.f32.MAX
     for i in 0..s.stages.len() {
-        if s.album.songs[i].video.is_empty() { continue }
+        if s.album.songs[i].video.is_empty() || (i < s.video_failed.len() && s.video_failed[i]) { continue }
         let d = distance(s.pos, s.stages[i].center)
         if d < SCREEN_REACH && d < dist { best = i.to_i64(); dist = d }
     }
@@ -514,6 +516,14 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         else if p.event == "resume" { enter(mut s, mut cmds); return true }
         else if p.event == "pause" { pause(mut s, mut cmds); return true }
         else if p.event == "game-leave" { leave_game(mut s, mut cmds); return true }
+        else if p.event == "video-unavailable" {
+            let i = std.num.parse_u64(p.data) ?? s.video_failed.len()
+            if i < s.video_failed.len() {
+                s.video_failed[i] = true
+                update_screen(mut s, mut cmds)
+                return true
+            }
+        }
         else if p.event == "game-drag-start" && playing_kind(s, .Chess) && !s.paused {
             return chess_drag_start(mut s.chess, std.num.parse_u64(p.data) ?? 64u64)
         } else if p.event == "game-drag-end" && playing_kind(s, .Chess) && !s.paused {

@@ -31,6 +31,13 @@ function error(rig, text) {
   rig.ctx.push("error", text);
 }
 
+function mediaUrl(source) {
+  const url = new URL(source, document.baseURI);
+  if (url.protocol !== "https:" && !(url.origin === location.origin && url.protocol === "http:"))
+    throw new Error("unsupported protocol");
+  return url.href;
+}
+
 function ensureAudio(rig) {
   if (rig.audio) return true;
   const Ctor = window.AudioContext || window.webkitAudioContext;
@@ -82,9 +89,15 @@ function play(rig) {
   for (const track of rig.tracks) {
     if (!track.media) continue;
     if (track.media.error) track.media.load();
+    const source = track.media.src;
+    const blocked = `Playback of “${track.title}” was blocked. Pause and tap Resume to allow playback.`;
     const result = track.media.play();
-    result?.catch(() => {
-      if (!rig.paused) error(rig, `Could not play “${track.title}”. Check its file, format, and CORS settings, then pause and resume to retry.`);
+    result?.then(() => {
+      if (rig.lastError === blocked) error(rig, "");
+    }, e => {
+      if (rig.paused || track.media.src !== source || e?.name === "AbortError") return;
+      if (e?.name === "NotSupportedError") { track.fail(4); return; }
+      error(rig, e?.name === "NotAllowedError" ? blocked : `Could not play “${track.title}”. Pause and resume to retry.`);
     });
   }
 }
@@ -324,9 +337,7 @@ const hook = {
         if (!source) return { ...stage, media: null };
         let url;
         try {
-          url = new URL(source, document.baseURI);
-          if (url.protocol !== "https:" && !(url.origin === location.origin && url.protocol === "http:"))
-            throw new Error("unsupported protocol");
+          url = mediaUrl(source);
         } catch {
           error(rig, `Invalid media URL for “${stage.title}”. Use a local file or HTTPS URL.`);
           return { ...stage, media: null };
@@ -337,13 +348,51 @@ const hook = {
         media.crossOrigin = "anonymous";
         media.preload = "none";
         media.loop = true;
-        media.src = url.href;
-        media.addEventListener("error", () => error(rig, `Could not load “${stage.title}”. Check its URL, media format, and CORS settings.`), { signal: rig.abort.signal });
+        media.src = url;
+        const track = { ...stage, media, audioOnly: false };
+        track.fail = code => {
+          const reason = ({
+            1: "Loading was interrupted",
+            2: "A network error interrupted the download",
+            3: "The browser could not decode the media",
+            4: "The media source is unavailable or its format is unsupported",
+          })[code] || "An unknown media error occurred";
+          // shortcut: add a WebM rendition if browsers without H.264 need video as well as audio.
+          if (stage.video && stage.file && !track.audioOnly && (code === 3 || code === 4)) {
+            let fallback;
+            try { fallback = mediaUrl(stage.file); }
+            catch { error(rig, `Invalid audio fallback URL for “${stage.title}”. Use a local file or HTTPS URL.`); return; }
+            const position = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+            track.audioOnly = true;
+            if (rig.videoEl === media) {
+              if (videoFullscreen(rig)) fullscreen(rig, false);
+              media.removeAttribute("data-active");
+              rig.videoEl = null;
+              rig.videoVisible = false;
+            }
+            rig.ctx.push("video-unavailable", String(i));
+            // Reuse the video element and its existing spatial graph; never play two soundtracks.
+            media.addEventListener("loadedmetadata", () => {
+              if (position > 0 && Number.isFinite(media.duration) && media.duration > 0)
+                media.currentTime = Math.min(position, Math.max(0, media.duration - 0.05));
+            }, { once: true, signal: rig.abort.signal });
+            media.src = fallback;
+            media.load();
+            error(rig, `Video unavailable for “${stage.title}”: ${reason}. Continuing with audio only.`);
+            if (!rig.paused) play(rig);
+            return;
+          }
+          error(rig, `Could not load “${stage.title}”: ${reason}. Pause and resume to retry.`);
+        };
+        media.addEventListener("error", () => {
+          const code = media.error?.code;
+          if (code) track.fail(code);
+        }, { signal: rig.abort.signal });
         if (stage.video) {
           for (const name of ["webkitbeginfullscreen", "webkitendfullscreen"])
             media.addEventListener(name, () => reportFullscreen(rig), { signal: rig.abort.signal });
         }
-        return { ...stage, media };
+        return track;
       });
     } else if (msg.kind === "start") {
       rig.started = true;
@@ -358,7 +407,7 @@ const hook = {
         rig.videoEl.removeAttribute("data-active");
       }
       const track = msg.visible ? rig.tracks[msg.stage] : null;
-      rig.videoEl = track?.video ? track.media : null;
+      rig.videoEl = track?.video && !track.audioOnly ? track.media : null;
       rig.videoVisible = !!rig.videoEl;
       if (rig.videoEl) rig.videoEl.setAttribute("data-active", "");
     } else if (msg.kind === "video-fullscreen") {

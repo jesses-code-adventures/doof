@@ -47,7 +47,7 @@ globalThis.Audio = class extends EventTarget {
   constructor() { super(); this.currentTime = 42; this.duration = 300; this.readyState = 4; this.paused = true; medias.push(this); }
   play() { this.playing = true; this.paused = false; return Promise.resolve(); }
   pause() { this.playing = false; this.paused = true; }
-  load() {}
+  load() { this.loads = (this.loads || 0) + 1; this.error = null; this.currentTime = 0; this.paused = true; this.playing = false; }
   setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
 };
@@ -247,7 +247,102 @@ Object.defineProperty(cancel, "target", { value: { id: "pause-menu" } });
 el.dispatchEvent(cancel);
 assert.ok(cancel.defaultPrevented);
 assert.equal(messages.at(-1)[0], "resume");
+video.error = { code: 2 };
+video.dispatchEvent(new Event("error"));
+assert.match(messages.at(-1)[1], /network error/i, "download failures must not be mislabeled as unsupported formats");
+assert.ok(video.src.endsWith("audio/video.mp4"), "network errors remain retryable without permanently disabling video");
+video.error = null;
+video.currentTime = 37.5;
+const originalPlay = video.play;
+video.play = function () {
+  return this.src.endsWith("audio/video.mp4")
+    ? Promise.reject(Object.assign(new Error("unsupported video"), { name: "NotSupportedError" }))
+    : originalPlay.call(this);
+};
+send({ kind: "start" });
+const sourcesBeforeFallback = audioContext.sources.length;
+video.error = { code: 3 };
+video.dispatchEvent(new Event("error"));
+assert.ok(video.src.endsWith("audio/always%20there.mp3"), "decode failure must use the configured audio fallback");
+assert.ok(video.playing && video.loop, "the song must keep playing when its video fails");
+assert.equal(audioContext.sources.length, sourcesBeforeFallback, "fallback must reuse the existing spatial audio graph");
+assert.equal(medias.length, 2, "fallback must not allocate another media player");
+assert.deepEqual(messages.filter(([name]) => name === "video-unavailable"), [["video-unavailable", "0"]]);
+video.dispatchEvent(new Event("loadedmetadata"));
+assert.equal(video.currentTime, 37.5, "fallback resumes at the failed video's playback position");
+await Promise.resolve();
+assert.match(messages.at(-1)[1], /Continuing with audio only/, "the old video's rejected play promise must not overwrite the fallback notice");
+const requestsBeforeFallback = fullscreenRequests;
+send({ kind: "video", visible: true, stage: 0 });
+pressF();
+assert.equal(video["data-active"], undefined);
+assert.equal(fullscreenRequests, requestsBeforeFallback, "failed video must not remain available for fullscreen");
+const loadsBeforeAudioError = video.loads;
+video.error = { code: 4 };
+video.dispatchEvent(new Event("error"));
+assert.equal(video.loads, loadsBeforeAudioError, "an unsupported fallback must not enter a retry loop");
+assert.match(messages.at(-1)[1], /Could not load/);
+assert.equal(messages.filter(([name]) => name === "video-unavailable").length, 1);
+send({ ...frame, paused: true });
+send({ kind: "start" });
+assert.ok(video.src.endsWith("audio/always%20there.mp3"), "resuming retries audio, not the failed video");
 hook.destroyed(el);
 assert.ok(medias.every((m) => !m.playing && !m.src));
 assert.ok(!audioContext.running);
+for (const [file, code, fallback] of [
+  ["audio/fallback.mp3", 4, true],
+  ["audio/fallback.mp3", 1, false],
+  ["audio/fallback.mp3", 2, false],
+  ["javascript:alert(1)", 4, false],
+  ["", 4, false],
+]) {
+  const root = new EventTarget(), media = new Audio(), events = [];
+  root.querySelector = q => q === "#world" ? canvas : q === "#stage-video-0" ? media : q === "#pause-menu" ? menu : null;
+  hook.mounted(root, { push: (...args) => events.push(args) });
+  hook.onPort(root, JSON.stringify({ kind: "configure", stages: [{ title: "Fallback", file, video: "audio/video.mp4" }] }));
+  media.error = { code };
+  media.dispatchEvent(new Event("error"));
+  assert.equal(events.some(([name]) => name === "video-unavailable"), fallback, `${file}, code ${code}`);
+  assert.ok(media.paused, "a failed video must not start music while paused");
+  if (fallback) {
+    assert.ok(media.src.endsWith("audio/fallback.mp3"));
+    media.duration = 10;
+    media.dispatchEvent(new Event("loadedmetadata"));
+    assert.equal(media.currentTime, 9.95, "a shorter fallback clamps the restored playback position");
+  } else {
+    assert.ok(media.src.endsWith("audio/video.mp4"), "invalid or absent fallbacks and interrupted downloads must not switch sources");
+  }
+  hook.destroyed(root);
+}
+for (const name of ["NotAllowedError", "AbortError", "NotSupportedError"]) {
+  const root = new EventTarget(), media = new Audio(), events = [];
+  let rejected = true;
+  media.play = function () {
+    return rejected && this.src.endsWith("video.mp4")
+      ? Promise.reject(Object.assign(new Error(name), { name }))
+      : originalPlay.call(this);
+  };
+  root.querySelector = q => q === "#world" ? canvas : q === "#stage-video-0" ? media : q === "#pause-menu" ? menu : null;
+  hook.mounted(root, { push: (...args) => events.push(args) });
+  hook.onPort(root, JSON.stringify({ kind: "configure", stages: [{ title: "Safari", file: "audio/fallback.mp3", video: "audio/video.mp4" }] }));
+  hook.onPort(root, JSON.stringify({ kind: "start" }));
+  await Promise.resolve();
+  if (name === "NotAllowedError") {
+    assert.match(events.at(-1)[1], /was blocked.*Resume/, "Safari permission failures must not be reported as format errors");
+    assert.ok(!events.some(([event]) => event === "video-unavailable"));
+    rejected = false;
+    const resume = new Event("click");
+    Object.defineProperty(resume, "target", { value: { closest: selector => selector.includes("#resume") } });
+    root.dispatchEvent(resume);
+    assert.ok(media.playing && media.src.endsWith("video.mp4"), "Resume retries video inside the original user gesture");
+    await Promise.resolve();
+    assert.deepEqual(events.at(-1), ["error", ""], "a successful retry clears the permission notice");
+  } else if (name === "AbortError") {
+    assert.ok(!events.some(([event]) => event === "error" || event === "video-unavailable"), "interrupted loads must not show spurious format failures");
+  } else {
+    assert.ok(media.playing && media.src.endsWith("audio/fallback.mp3"), "an unsupported play promise falls back even without a media error event");
+    assert.ok(events.some(([event]) => event === "video-unavailable"));
+  }
+  hook.destroyed(root);
+}
 console.log("Platform checks passed: frequency bands, URL sources, spatial graph, distance filters, pause/resume, cleanup.");

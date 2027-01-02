@@ -49,7 +49,21 @@ Edit **`public/album.json`**, then rebuild:
 
 Each entry creates a stage, not a playlist item. There is no fixed song-count limit. Clearings branch out irregularly, with varied stage orientations, canopy sizes, and bent lantern trails. Connected stages are 72 metres apart; no other stage is closer. Adding entries preserves existing stage positions. An empty songs array gives an empty bush; an entry without `file` or `video` creates a silent stage.
 
-The optional `video` uses the same source rules as `file` and **replaces it as the stage's audio source**. The same video element supplies the picture and soundtrack through the spatial mixer, so playback, pauses, and loops stay synchronized without a second audio player. Videos keep playing while you explore; approaching selects which one is displayed on its stage. Supply a video with an audio track—silent videos remain silent. Use a browser-compatible MP4 with its metadata at the start (`faststart`) for prompt streaming. Seeing uses a web MP4 retaining the original video's AAC soundtrack.
+The optional `video` uses the same source rules as `file` and **replaces it as the stage's audio source**. The same video element supplies the picture and soundtrack through the spatial mixer, so playback, pauses, and loops stay synchronized without a second audio player. Videos keep playing while you explore; approaching selects which one is displayed on its stage. Supply a video with an audio track—silent videos remain silent. Use an H.264 / 8-bit `yuv420p` MP4 with AAC-LC audio and its metadata at the start (`faststart`). Seeing's current 1080p export already meets those requirements.
+
+Keep a `file` URL even on video stages: if a browser cannot decode the video, the same player falls back to that audio file, preserving its playback position and spatial mix. The failed screen and fullscreen button are disabled for the page session. Network errors remain retryable with Pause → Resume; error messages distinguish download failures from decoding/format failures. Missing OS/browser codecs cannot be fixed by changing HTTP headers.
+
+For a lighter, older-device-friendly Seeing export (720p30, H.264 Baseline Level 3.1), keep the original and its AAC soundtrack:
+
+```sh
+ffmpeg -n -i "audio/seeing video.mp4" \
+  -map 0:v:0 -map 0:a:0 -vf "scale=1280:720,fps=30" \
+  -c:v libx264 -profile:v baseline -level:v 3.1 -pix_fmt yuv420p \
+  -preset medium -crf 23 -maxrate 1800k -bufsize 3600k -g 60 \
+  -c:a copy -movflags +faststart "audio/seeing video.compat.mp4"
+```
+
+Then set Seeing's `video_local` to that new path and run `make media` before deploying; this publishes a new immutable URL rather than replacing cached media. This reduces bandwidth and decoder load, but does not add H.264 support to a browser that lacks it.
 
 ### Stage styles
 

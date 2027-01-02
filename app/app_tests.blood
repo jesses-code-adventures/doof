@@ -215,6 +215,22 @@ test "the nearest stage with a video is chosen within screen reach" {
     assert find_screen_stage(s) == .None
 }
 
+test "failed videos disable their screens without removing songs or other videos" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One","file":"audio/a.mp3","video":"audio/a.mp4"},{"title":"Two","video":"audio/b.mp4"}]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    s.entered = true; s.paused = false; s.screen_stage = .Some(0u64); s.fullscreen = true
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nvideo-unavailable\nbad", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nvideo-unavailable\n999", mut cmds)
+    assert !s.video_failed[0u64] && !s.video_failed[1u64]
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\nvideo-unavailable\n0", mut cmds)
+    assert s.video_failed[0u64] && !s.video_failed[1u64]
+    assert s.screen_stage is .None && !s.fullscreen && find_screen_stage(s) is .None
+    assert !s.album.songs[0u64].video.is_empty() && !s.album.songs[0u64].file.is_empty()
+    assert s.clocks.len() == 2u64 && !s.paused
+    s.pos = front(s.stages[1u64], 12.0)
+    assert find_screen_stage(s) == .Some(1u64)
+}
+
 test "F toggles video fullscreen when near a video stage" {
     let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"One","video":"audio/v.mp4"}]}"#)
     s.entered = true; s.paused = false
