@@ -229,13 +229,13 @@ uniform float u_time, u_cloudTime, u_reactive, u_motion, u_videoStage, u_videoAs
 uniform sampler2D u_video, u_far;
 uniform sampler2D u_materials,u_sky,u_grade,u_shadows;
 uniform sampler2D u_canopy,u_canopyNormal;
-uniform int u_environmentReady;
+uniform highp int u_environmentReady;
 uniform vec4 u_speaker;
-uniform int u_pathCount, u_normalSamples;
+uniform highp int u_pathCount, u_normalSamples;
 const int u_nearPass=NEAR_PASS;
 uniform vec4 u_music[25], u_paths[50];
 uniform vec4 u_colors[25], u_secondary[25], u_rhythm[25];
-uniform int u_truckCount;
+uniform highp int u_truckCount;
 uniform vec4 u_trucks[4];
 uniform vec4 u_truckBasis[4];
 uniform sampler2D u_trees;

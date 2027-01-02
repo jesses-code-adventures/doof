@@ -49,7 +49,7 @@ pub fn camera_height(s: State) -> f32 { ground_height(s.pos, s.stages, s.camps) 
 
 pub fn terrain_glsl() -> str {
     r#"
-uniform int u_stageCount,u_terrainCampCount;
+uniform highp int u_stageCount,u_terrainCampCount;
 uniform vec4 u_stages[25],u_stageBasis[25],u_terrainCamps[25];
 float terrainBase(vec2 p) {
     return 1.7*sin(p.x*.021+p.y*.013)+.8*sin(p.y*.037-p.x*.009)+.45*sin(p.x*.051+p.y*.043);
