@@ -68,7 +68,7 @@ test "camera height adds terrain to walking jumping and seated eye offsets" {
     assert std.f32.abs(camera_height(s) - floor - EYE_HEIGHT - 0.75) < 0.00001
     s.playing_game = .Some(0u64)
     assert std.f32.abs(camera_height(s) - floor - 1.18) < 0.00001
-    assert shader(false).contains("groundRay") && !shader(false).contains("t=-ro.y/rd.y")
+    assert shader(false).contains("groundAt(ro,rd)") && !shader(false).contains("for(int i=0;i<112") && !shader(false).contains("groundRay")
     assert festival_vertex(false).contains("groundHeight(a_instance.xy)")
     assert !festival_shader(false).contains("if(v_world.y<0.)")
 }

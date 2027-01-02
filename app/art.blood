@@ -698,7 +698,7 @@ vec2 scene(vec3 p,vec3 c) {
     if(u_environmentReady==0) {
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
-    vec3 q=p-vec3(t.x,groundHeight(t),t.y);
+    vec3 q=p-vec3(t.x,groundHeightAt(t,c.z),t.y);
     float seed=tree.z;
     if(seed>=0. && abs(q.y)<23. && dot(q.xz,q.xz)<36.) {
         hit=pick(hit,treeShape(q,seed));
@@ -714,7 +714,7 @@ vec2 scene(vec3 p,vec3 c) {
     if(u_environmentReady==0 && above<1.7 && distance(p.xz,u_eye.xz)<65.) {
         vec3 shrub=closestShrub(p.xz);
         if(shrub.z>=0.) {
-            vec3 b=p-vec3(shrub.x,groundHeight(shrub.xy),shrub.y);
+            vec3 b=p-vec3(shrub.x,groundHeightAt(shrub.xy,c.z),shrub.y);
             float h=.35+shrub.z*.75;
             float r=.5+fract(shrub.z*19.23)*.8;
             if(length(b.xz)<=r+.5 && b.y<=h*1.15 && b.y>-.1) {
@@ -909,7 +909,7 @@ vec3 surfaceLight(vec3 p,vec3 n,vec3 c) {
     }
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
-    vec3 l=p-vec3(t.x+.9,groundHeight(t)+2.4,t.y);
+    vec3 l=p-vec3(t.x+.9,groundHeightAt(t,c.z)+2.4,t.y);
     if(tree.z>.48)
         illumination+=vec3(1.,.46,.14)*1.8/(1.+dot(l,l)*.9);
     if(u_campLight.w>0.) {
@@ -980,31 +980,14 @@ pub fn shader(near: bool) -> str {
     let pass = if near { "1" } else { "0" }
     let body = shader_library()
     let main = r#"
-// Search the same heightfield, not y=0: valley eyes and uphill rays need real intersections.
-float groundRay(vec3 ro,vec3 rd,float start,float limit) {
-    float previous=start;
-    for(int i=0;i<112;i++) {
-        float t=min(limit,previous+max(1.,previous*.075));
-        vec3 p=ro+rd*t;
-        if(p.y<=groundHeight(p.xz)) {
-            float lo=previous,hi=t;
-            for(int j=0;j<12;j++) {
-                float mid=(lo+hi)*.5;
-                vec3 q=ro+rd*mid;
-                if(q.y>groundHeight(q.xz)) lo=mid; else hi=mid;
-            }
-            return (lo+hi)*.5;
-        }
-        if(t>=limit) break;
-        previous=t;
-    }
-    return -1.;
-}
-vec3 groundNormal(vec2 p) {
+// Ground normal from the heightfield; slot avoids the O(stages) nearest scan per tap.
+vec3 groundNormal(vec2 p,float slot) {
     float e=.12;
-    return normalize(vec3(groundHeight(p-vec2(e,0))-groundHeight(p+vec2(e,0)),2.*e,
-        groundHeight(p-vec2(0,e))-groundHeight(p+vec2(0,e))));
+    return normalize(vec3(groundHeightAt(p-vec2(e,0),slot)-groundHeightAt(p+vec2(e,0),slot),2.*e,
+        groundHeightAt(p-vec2(0,e),slot)-groundHeightAt(p+vec2(0,e),slot)));
 }
+// cheap eyepoint height: ground locally flat over the near/falloff range is within a metre.
+float groundAt(vec3 ro,vec3 rd) { return (groundHeightAt(ro.xz, stageCell(ro.xz).z) - ro.y)/rd.y; }
 void main() {
     gl_FragDepth=1.;
     vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
@@ -1050,8 +1033,9 @@ void main() {
         stop=min(14.,nearest+1.);
     }
     if(groundOnly) {
-        float metres=groundRay(ro,rd,max(.03,start-.5),min(16.,stop+1.));
-        if(metres>0.) {
+        // Coarse depth already tracks the heightfield; one flat-at-eye tap lands the grain/depth.
+        float metres=clamp(groundAt(ro,rd),start,stop);
+        if(rd.y<-.001) {
         vec3 ground=ro+rd*metres;
         // Lighting varies slowly across bare ground; only its fine grain needs another sample.
         float grain=(.8+.2*noise(ground.xz*35.))/.9;
@@ -1085,11 +1069,10 @@ void main() {
         if(t>stop) break;
     }
     // Continue bare terrain through the fog beyond the object march's 125 m range.
-    if(u_nearPass==0 && !found) {
-        float limit=rd.y<0.?min(8000.,max(125.,(ro.y+7.)/-rd.y)):125.;
-        float hit=groundRay(ro,rd,max(.03,t-3.),limit);
-        if(hit>0.) {
-            t=hit; p=ro+rd*t; cell=stageCell(p.xz);
+    if(u_nearPass==0 && !found && rd.y<-.001) {
+        float metres=groundAt(ro,rd);
+        if(metres>0.) {
+            t=max(t,metres); p=ro+rd*t; cell=stageCell(p.xz);
             mat=1.; found=true;
         }
     }
@@ -1108,7 +1091,7 @@ void main() {
     vec3 col;
     if(found) {
         vec3 n;
-        if(mat<1.5) n=groundNormal(p.xz);
+        if(mat<1.5) n=groundNormal(p.xz,cell.z);
         else if(u_nearPass==1) n=screenNormal;
         else {
             // Stage geometry is contained well inside its cell, including normal samples.
