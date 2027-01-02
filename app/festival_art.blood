@@ -109,6 +109,7 @@ pub fn draw_festival(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
 
 pub fn festival_vertex(actor: bool) -> str {
     let pose = person_pose_glsl()
+    let terrain = terrain_glsl()
     let skin = if actor { "1" } else { "0" }
     let body = r#"
 layout(location=0) in vec3 a_position;
@@ -129,6 +130,7 @@ void main() {
 #if FESTIVAL_ACTOR
     vec3 joints[11],rhythm;
     personPose(a_data.x,a_data.y,a_data.z,int(a_data.w),joints,rhythm);
+    groundPerson(a_instance.xy,a_instance.z,a_instance.w,joints);
     int bone=int(a_tags.x),side=(bone-3)%2;
     vec3 a,b;
     if(bone==1) { a=joints[0]; b=joints[1]; }
@@ -159,7 +161,7 @@ void main() {
     float c=cos(a_instance.z),s=sin(a_instance.z);
     p.xz=mat2(c,s,-s,c)*p.xz;
     n.xz=mat2(c,s,-s,c)*n.xz;
-    p=p*a_instance.w+vec3(a_instance.x,0,a_instance.y);
+    p=p*a_instance.w+vec3(a_instance.x,groundHeight(a_instance.xy),a_instance.y);
 #if !FESTIVAL_ACTOR
     p.y+=a_data.x;
 #endif
@@ -171,7 +173,7 @@ void main() {
         -p.z*(125.+.03)/(125.-.03)-2.*125.*.03/(125.-.03),-p.z);
     v_uv=gl_Position.xy/gl_Position.w*.5+.5;
 }"#
-    "#version 300 es\nprecision highp float;\n#define FESTIVAL_ACTOR $skin\n$pose\n$body"
+    "#version 300 es\nprecision highp float;\n#define FESTIVAL_ACTOR $skin\n$terrain\n$pose\n$body"
 }
 
 pub fn festival_shader(actor: bool) -> str {
@@ -183,7 +185,6 @@ flat in vec4 v_data;
 flat in float v_material;
 uniform vec2 u_pixels;
 void main() {
-    if(v_world.y<0.) discard;
     vec3 cell=stageCell(v_world.xz),n=normalize(v_normal);
     n*=gl_FrontFacing?1.:-1.;
     float mat=v_material;

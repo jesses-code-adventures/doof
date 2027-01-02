@@ -107,7 +107,7 @@ pub fn new_state(raw: str) -> State {
 }
 
 @derive(std.Json)
-pub struct AudioStage { pub x: f32, pub z: f32, pub file: str, pub title: str, pub video: str = "" }
+pub struct AudioStage { pub x: f32, pub y: f32, pub z: f32, pub file: str, pub title: str, pub video: str = "" }
 @derive(std.Json)
 pub struct Configure { pub kind: str = "configure", pub stages: Vec<AudioStage> }
 @derive(std.Json)
@@ -141,7 +141,7 @@ pub fn configure(s: State, mut cmds: web.Cmds<Msg>) {
     let stages: Vec<AudioStage> = []
     for i in 0..s.album.songs.len() {
         let p = s.stages[i].center
-        stages.push(AudioStage { x: p.x, z: p.z, file: s.album.songs[i].file.clone(), title: s.album.songs[i].title.clone(), video: s.album.songs[i].video.clone() })
+        stages.push(AudioStage { x: p.x, y: stage_height(s.stages[i], i) + 1.7, z: p.z, file: s.album.songs[i].file.clone(), title: s.album.songs[i].title.clone(), video: s.album.songs[i].video.clone() })
     }
     port(mut cmds, std.json.encode(Configure { stages: move stages }))
 }
@@ -153,7 +153,7 @@ pub fn sound(s: State, mut cmds: web.Cmds<Msg>) {
         voices.push(Voice { gain: stage_gain(d), cutoff: bass_cutoff(d) })
     }
     port(mut cmds, std.json.encode(SoundFrame {
-        x: s.pos.x, y: eye_height(s), z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
+        x: s.pos.x, y: camera_height(s), z: s.pos.z, yaw: s.yaw, volume: s.volume, muted: s.muted,
         paused: s.paused, voices: move voices,
     }))
 }

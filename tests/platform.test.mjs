@@ -84,7 +84,7 @@ assert.deepEqual(contextRequest, {
 const send = (value) => hook.onPort(el, JSON.stringify(value));
 send({ kind: "configure", stages: [
   { title: "Local", file: "audio/always there.mp3", video: "audio/video.mp4", x: 0, z: 0 },
-  { title: "Remote", file: "https://bucket.s3.amazonaws.com/song.mp3?token=x", x: 72, z: 0 },
+  { title: "Remote", file: "https://bucket.s3.amazonaws.com/song.mp3?token=x", x: 72, y: -1.1, z: 0 },
   { title: "Silent", file: "", x: 0, z: -72 },
 ] });
 assert.equal(medias.length, 2, "a video stage must not create a second audio player");
@@ -96,6 +96,8 @@ assert.deepEqual(audioContext.sources, [video, medias[1]], "the video soundtrack
 assert.ok(!video.muted, "video must supply audible sound through the mixer");
 assert.equal(audioContext.panners[0].panningModel, "equalpower");
 assert.equal(audioContext.panners[0].rolloffFactor, 0);
+assert.equal(audioContext.panners[0].positionY.value, 1.7, "legacy configs retain the original speaker height");
+assert.equal(audioContext.panners[1].positionY.value, -1.1, "speakers follow their clearing elevation");
 const frame = {
   kind: "frame", x: 24, y: 1.72, z: 0, yaw: Math.PI / 2, volume: 0.3, muted: false, paused: false,
   voices: [{ gain: 0.25, cutoff: 375 }, { gain: 0, cutoff: 500 }, { gain: 0, cutoff: 500 }],

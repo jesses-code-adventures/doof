@@ -1,0 +1,91 @@
+namespace bush
+
+// Keep these inexpensive waves and clearing blends identical to terrain_glsl().
+pub fn terrain_base(p: Point) -> f32 {
+    1.7 * std.f32.sin(p.x * 0.021 + p.z * 0.013) +
+    0.8 * std.f32.sin(p.z * 0.037 - p.x * 0.009) +
+    0.45 * std.f32.sin(p.x * 0.051 + p.z * 0.043)
+}
+
+pub fn stage_height(stage: Stage, index: u64) -> f32 {
+    if index == 0u64 { return 0.0 }
+    terrain_base(stage.center) + (if index % 3u64 == 1u64 { -2.8 } else if index % 3u64 == 2u64 { 3.2 } else { -0.8 })
+}
+
+pub fn stage_ground(p: Point, stages: [Stage]) -> f32 {
+    if stages.is_empty() { return terrain_base(p) }
+    let i = nearest(p, stages)
+    let radius = 20.0 * stages[i].scale
+    let blend = smooth((distance(p, stages[i].center) - radius) / (34.0 - radius))
+    stage_height(stages[i], i) * (1.0 - blend) + terrain_base(p) * blend
+}
+
+pub fn ground_height(p: Point, stages: [Stage], camps: [Campsite] = []) -> f32 {
+    let height = terrain_base(p)
+    let weight = 1.0
+    if !stages.is_empty() {
+        let i = nearest(p, stages)
+        let radius = 20.0 * stages[i].scale
+        let blend = smooth((distance(p, stages[i].center) - radius) / (34.0 - radius))
+        if blend < 0.000001 { return stage_height(stages[i], i) }
+        let w = (1.0 - blend) / blend
+        height += stage_height(stages[i], i) * w; weight += w
+    }
+    for camp in camps {
+        let radius = camp.radius_x + 3.0
+        let d = distance(p, camp.center)
+        if d >= radius + 8.0 { continue }
+        let target = stage_ground(camp.center, stages)
+        let blend = smooth((d - radius) / 8.0)
+        if blend < 0.000001 { return target }
+        // Normalized weights preserve flat footing even where clearing shoulders overlap.
+        let w = (1.0 - blend) / blend
+        height += target * w; weight += w
+    }
+    height / weight
+}
+
+pub fn camera_height(s: State) -> f32 { ground_height(s.pos, s.stages, s.camps) + eye_height(s) }
+
+pub fn terrain_glsl() -> str {
+    r#"
+uniform int u_stageCount,u_terrainCampCount;
+uniform vec4 u_stages[25],u_stageBasis[25],u_terrainCamps[25];
+float terrainBase(vec2 p) {
+    return 1.7*sin(p.x*.021+p.y*.013)+.8*sin(p.y*.037-p.x*.009)+.45*sin(p.x*.051+p.y*.043);
+}
+float terrainStage(vec2 p) {
+    float best=1e20,slot=-1.;
+    for(int i=0;i<25;i++) {
+        if(i>=u_stageCount) break;
+        vec2 d=p-u_stages[i].xy;
+        float dist=dot(d,d);
+        if(dist<best) { best=dist; slot=float(i); }
+    }
+    return slot;
+}
+float groundHeightAt(vec2 p,float slot) {
+    float height=terrainBase(p),weight=1.;
+    if(slot>=0.) {
+        int i=int(slot);
+        float radius=20.*u_stages[i].w;
+        float blend=smoothstep(radius,34.,distance(p,u_stages[i].xy));
+        if(blend<.000001) return u_stageBasis[i].z;
+        float w=(1.-blend)/blend;
+        height+=u_stageBasis[i].z*w; weight+=w;
+    }
+    for(int i=0;i<25;i++) {
+        if(i>=u_terrainCampCount) break;
+        vec4 camp=u_terrainCamps[i];
+        vec2 delta=p-camp.xy;
+        if(dot(delta,delta)>=(camp.w+8.)*(camp.w+8.)) continue;
+        float blend=smoothstep(camp.w,camp.w+8.,length(delta));
+        if(blend<.000001) return camp.z;
+        float w=(1.-blend)/blend;
+        height+=camp.z*w; weight+=w;
+    }
+    return height/weight;
+}
+float groundHeight(vec2 p) { return groundHeightAt(p,terrainStage(p)); }
+"#
+}

@@ -92,7 +92,7 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
 
 pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     g.uniform_2f("u_resolution", s.width, s.height)
-    g.uniform_3f("u_eye", s.pos.x, eye_height(s), s.pos.z)
+    g.uniform_3f("u_eye", s.pos.x, camera_height(s), s.pos.z)
     g.uniform_2f("u_look", s.yaw, s.pitch)
     g.uniform_1f("u_time", if s.reduced { 0.0 } else { s.time })
     g.uniform_1f("u_cloudTime", s.cloud_time)
@@ -118,7 +118,15 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
             if d < camp_distance { camp_distance = d; camp_light = camp.center; camp_power = 2.4 }
         }
     }
-    g.uniform_4f("u_campLight", camp_light.x, camp_light.z, 2.72, camp_power)
+    g.uniform_4f("u_campLight", camp_light.x, camp_light.z, ground_height(camp_light, s.stages, s.camps) + 2.72, camp_power)
+    let terrain_camps: Vec<f32> = []
+    for camp in s.camps {
+        if distance(camp.center, s.pos) < 190.0 && terrain_camps.len() < 100u64 {
+            for value in [camp.center.x, camp.center.z, stage_ground(camp.center, s.stages), camp.radius_x + 3.0] { terrain_camps.push(value) }
+        }
+    }
+    g.uniform_1i("u_terrainCampCount", (terrain_camps.len() / 4u64).to_i32())
+    if !terrain_camps.is_empty() { g.uniform_4fv("u_terrainCamps[0]", terrain_camps) }
     let video_stage = -1.0
     match s.screen_stage { .Some(i) => video_stage = i.to_f32(), .None => {} }
     g.uniform_1f("u_videoStage", video_stage)
@@ -134,7 +142,7 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
         let i = visible[slot]
         let stage = s.stages[i]
         poses.push(stage.center.x); poses.push(stage.center.z); poses.push(stage.yaw); poses.push(stage.scale)
-        for value in [std.f32.cos(stage.yaw), std.f32.sin(stage.yaw), 0.0, 0.0] { bases.push(value) }
+        for value in [std.f32.cos(stage.yaw), std.f32.sin(stage.yaw), stage_height(stage, i), 0.0] { bases.push(value) }
         levels.push(i.to_f32())
         for band in 0..3u64 { levels.push(s.meters[i * 3u64 + band]) }
         let cue = song_cue(s.album.songs[i], s.clocks[i])
@@ -168,7 +176,7 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     let truck_bases: Vec<f32> = []
     for truck in s.trucks {
         truck_data.push(truck.pos.x); truck_data.push(truck.pos.z); truck_data.push(truck.yaw); truck_data.push(truck.kind.to_f32())
-        for value in [std.f32.cos(truck.yaw), std.f32.sin(truck.yaw), 0.0, 0.0] { truck_bases.push(value) }
+        for value in [std.f32.cos(truck.yaw), std.f32.sin(truck.yaw), ground_height(truck.pos, s.stages, s.camps), 0.0] { truck_bases.push(value) }
     }
     g.uniform_1i("u_truckCount", s.trucks.len().to_i32())
     if !s.trucks.is_empty() {
@@ -211,6 +219,7 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
 
 pub fn shader_library() -> str {
     let pose = person_pose_glsl()
+    let terrain = terrain_glsl()
     let header = r#"precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
@@ -222,10 +231,9 @@ uniform sampler2D u_materials,u_sky,u_grade,u_shadows;
 uniform sampler2D u_canopy,u_canopyNormal;
 uniform int u_environmentReady;
 uniform vec4 u_speaker;
-uniform int u_stageCount, u_pathCount, u_normalSamples;
+uniform int u_pathCount, u_normalSamples;
 const int u_nearPass=NEAR_PASS;
-uniform vec4 u_music[25], u_stages[25], u_paths[50];
-uniform vec4 u_stageBasis[25];
+uniform vec4 u_music[25], u_paths[50];
 uniform vec4 u_colors[25], u_secondary[25], u_rhythm[25];
 uniform int u_truckCount;
 uniform vec4 u_trucks[4];
@@ -314,7 +322,7 @@ vec3 stageLocal(vec3 p,float slot) {
     vec2 basis=u_stageBasis[int(slot)].xy;
     float c=basis.x,s=basis.y;
     vec2 q=mat2(c,-s,s,c)*d;
-    return vec3(q.x,p.y,q.y)/stage.w;
+    return vec3(q.x,p.y-u_stageBasis[int(slot)].z,q.y)/stage.w;
 }
 vec4 trailAt(vec2 p) {
     vec4 nearest=vec4(0,10000,1,-1);
@@ -609,7 +617,7 @@ vec2 truckShape(vec3 p) {
     for(int i=0;i<4;i++) {
         if(i>=u_truckCount) break;
         vec4 t=u_trucks[i];
-        vec3 d=p-vec3(t.x,0,t.y);
+        vec3 d=p-vec3(t.x,u_truckBasis[i].z,t.y);
         float c=u_truckBasis[i].x,s=u_truckBasis[i].y;
         vec3 a=vec3(c*d.x+s*d.z,d.y,-s*d.x+c*d.z);
         float bound=box(a-vec3(0,1.5,.2),vec3(2.8,1.6,1.5));
@@ -684,12 +692,13 @@ vec2 stageShape(vec3 a,float id,float style) {
 // 1–10: world/video; 11–16: tops, skin, prop glow, boots/hair, trousers, outer layers.
 vec2 scene(vec3 p,vec3 c) {
     // Above all geometry, preserve the 3 m step and glow weight without searching the forest.
-    if(p.y>23.) return vec2(4.,1.);
-    vec2 hit=vec2(p.y,1.);
+    if(p.y>31.) return vec2(4.,1.);
+    float floorHeight=groundHeightAt(p.xz,c.z),above=p.y-floorHeight;
+    vec2 hit=vec2(above*.7,1.);
     if(u_environmentReady==0) {
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
-    vec3 q=p-vec3(t.x,0,t.y);
+    vec3 q=p-vec3(t.x,groundHeight(t),t.y);
     float seed=tree.z;
     if(seed>=0. && abs(q.y)<23. && dot(q.xz,q.xz)<36.) {
         hit=pick(hit,treeShape(q,seed));
@@ -702,10 +711,10 @@ vec2 scene(vec3 p,vec3 c) {
     }
     }
     // shortcut: undergrowth renders within 65 m for mobile cost; extend after device profiling.
-    if(u_environmentReady==0 && p.y<1.7 && distance(p.xz,u_eye.xz)<65.) {
+    if(u_environmentReady==0 && above<1.7 && distance(p.xz,u_eye.xz)<65.) {
         vec3 shrub=closestShrub(p.xz);
         if(shrub.z>=0.) {
-            vec3 b=p-vec3(shrub.x,0,shrub.y);
+            vec3 b=p-vec3(shrub.x,groundHeight(shrub.xy),shrub.y);
             float h=.35+shrub.z*.75;
             float r=.5+fract(shrub.z*19.23)*.8;
             if(length(b.xz)<=r+.5 && b.y<=h*1.15 && b.y>-.1) {
@@ -722,19 +731,19 @@ vec2 scene(vec3 p,vec3 c) {
         shape.x*=u_stages[int(c.z)].w;
         hit=pick(hit,shape);
     }
-    if(u_environmentReady==0 && u_truckCount>0 && p.y<4.0 && distance(p.xz,u_eye.xz)<60.)
+    if(u_environmentReady==0 && u_truckCount>0 && above<4.0 && distance(p.xz,u_eye.xz)<60.)
         hit=pick(hit,truckShape(p));
     // The 3 m step cap cannot reach trail lights from above 8.8 m.
-    if(p.y<8.8) {
+    if(above<8.8) {
       vec4 path=trailAt(p.xz);
       if(path.w>=0. && abs(path.y)<3.5 && path.x>=0. && path.x<=path.z) {
         float span=13.+hash(vec2(path.w,17.))*5.;
         float along=mod(path.x,span)-span*.5;
         float side=path.y-2.4-.2*sin(path.x*.17+path.w);
-        float y=p.y-(3.3+.018*along*along);
+         float y=above-(3.3+.018*along*along);
         hit=pick(hit,vec2(length(vec2(y,side))-.012,4.));
         hit=pick(hit,vec2(length(vec3(mod(path.x+1.1,2.2)-1.1,y,side))-.075,8.));
-        hit=pick(hit,vec2(capsule(vec3(along-span*.5+.2,p.y,side),vec3(0),vec3(0,4.6,0),.055),4.));
+         hit=pick(hit,vec2(capsule(vec3(along-span*.5+.2,above,side),vec3(0),vec3(0,4.6,0),.055),4.));
       }
     }
     return hit;
@@ -807,9 +816,15 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
         else if(mat<15.) color=vec3(.025,.018,.04);
         else color=outfitColor(seed,mat<16.?1:2,a);
     } else if(mat<1.5) {
-        float earth=noise(p.xz*1.3);
+        float earth=noise(p.xz*.055);
         color=mix(vec3(.06,.075,.05),vec3(.21,.19,.12),earth);
-        if(u_environmentReady==1) color=materialTile(3.,p.xz*.28).rgb;
+        if(u_environmentReady==1) {
+            vec2 warp=vec2(noise(p.xz*.037),noise(p.zx*.029+17.))*1.7;
+            vec3 detail=materialTile(3.,p.xz*.28+warp).rgb;
+            vec3 broad=materialTile(3.,mat2(.8,.6,-.6,.8)*p.xz*.13+warp.yx).rgb;
+            color=mix(detail,broad,smoothstep(.2,.8,noise(p.xz*.035)));
+        }
+        color*=mix(vec3(.68,.78,.61),vec3(1.13,1.03,.85),noise(p.xz*.022+31.));
         float path=pathDistance(trailAt(p.xz));
         if(c.z>=0.) path=min(path,max(length(a.xz)-10.,0.));
         color=mix(vec3(.23,.20,.15),color,smoothstep(1.,2.6,path));
@@ -890,11 +905,11 @@ vec3 surfaceLight(vec3 p,vec3 n,vec3 c) {
         illumination+=lightColor(c.z,.8+.4*m.y)*(.4+m.y*12.)*max(dot(n,normalize(up)),0.)/(1.+dot(up,up)*.08);
         vec3 l=a-lampPosition(a,id);
         illumination+=vec3(1.,.46,.16)*max(dot(n,normalize(-l)),.15)*3./(1.+dot(l,l)*.5);
-        illumination+=tint*(.3+m.x*6.)*exp(-length(a.xz)*.065)*exp(-p.y*.12);
+        illumination+=tint*(.3+m.x*6.)*exp(-length(a.xz)*.065)*exp(-max(a.y,0.)*.12);
     }
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
-    vec3 l=p-vec3(t.x+.9,2.4,t.y);
+    vec3 l=p-vec3(t.x+.9,groundHeight(t)+2.4,t.y);
     if(tree.z>.48)
         illumination+=vec3(1.,.46,.14)*1.8/(1.+dot(l,l)*.9);
     if(u_campLight.w>0.) {
@@ -958,13 +973,39 @@ vec3 finishColor(vec3 col,vec2 uv) {
     col=displayColor(col);
     return col*(1.-.22*dot(uv-.5,uv-.5));
 }"#
-    "$header\n$pose\n$functions"
+    "$header\n$terrain\n$pose\n$functions"
 }
 
 pub fn shader(near: bool) -> str {
     let pass = if near { "1" } else { "0" }
     let body = shader_library()
-    let main = r#"void main() {
+    let main = r#"
+// Search the same heightfield, not y=0: valley eyes and uphill rays need real intersections.
+float groundRay(vec3 ro,vec3 rd,float start,float limit) {
+    float previous=start;
+    for(int i=0;i<112;i++) {
+        float t=min(limit,previous+max(1.,previous*.075));
+        vec3 p=ro+rd*t;
+        if(p.y<=groundHeight(p.xz)) {
+            float lo=previous,hi=t;
+            for(int j=0;j<12;j++) {
+                float mid=(lo+hi)*.5;
+                vec3 q=ro+rd*mid;
+                if(q.y>groundHeight(q.xz)) lo=mid; else hi=mid;
+            }
+            return (lo+hi)*.5;
+        }
+        if(t>=limit) break;
+        previous=t;
+    }
+    return -1.;
+}
+vec3 groundNormal(vec2 p) {
+    float e=.12;
+    return normalize(vec3(groundHeight(p-vec2(e,0))-groundHeight(p+vec2(e,0)),2.*e,
+        groundHeight(p-vec2(0,e))-groundHeight(p+vec2(0,e))));
+}
+void main() {
     gl_FragDepth=1.;
     vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
     vec3 rd=normalize(vec3(uv*.68,-1.));
@@ -1008,8 +1049,9 @@ pub fn shader(near: bool) -> str {
         start=max(.03,nearest-.5);
         stop=min(14.,nearest+1.);
     }
-    if(groundOnly && rd.y<0.) {
-        float metres=-ro.y/rd.y;
+    if(groundOnly) {
+        float metres=groundRay(ro,rd,max(.03,start-.5),min(16.,stop+1.));
+        if(metres>0.) {
         vec3 ground=ro+rd*metres;
         // Lighting varies slowly across bare ground; only its fine grain needs another sample.
         float grain=(.8+.2*noise(ground.xz*35.))/.9;
@@ -1017,6 +1059,7 @@ pub fn shader(near: bool) -> str {
         fragColor=vec4(col,1);
         gl_FragDepth=min(metres/125.,1.);
         return;
+        }
     }
     float t=start, mat=0.;
     vec3 p=ro;
@@ -1041,12 +1084,14 @@ pub fn shader(near: bool) -> str {
         t+=clamp(h.x*.8,u_nearPass==1?.001:.016,3.0);
         if(t>stop) break;
     }
-    // Shallow rays can exhaust the march budget before reaching the flat ground.
-    if(u_nearPass==0 && !found && rd.y<0. && ro.y>0.) {
-        t=-ro.y/rd.y;
-        p=ro+rd*t;
-        cell=stageCell(p.xz);
-        mat=1.; found=true;
+    // Continue bare terrain through the fog beyond the object march's 125 m range.
+    if(u_nearPass==0 && !found) {
+        float limit=rd.y<0.?min(8000.,max(125.,(ro.y+7.)/-rd.y)):125.;
+        float hit=groundRay(ro,rd,max(.03,t-3.),limit);
+        if(hit>0.) {
+            t=hit; p=ro+rd*t; cell=stageCell(p.xz);
+            mat=1.; found=true;
+        }
     }
     // Refined hit positions give screen-resolution normals without four more scene marches.
     vec3 screenNormal=vec3(0,1,0);
@@ -1063,7 +1108,7 @@ pub fn shader(near: bool) -> str {
     vec3 col;
     if(found) {
         vec3 n;
-        if(mat<1.5) n=vec3(0.,1.,0.);
+        if(mat<1.5) n=groundNormal(p.xz);
         else if(u_nearPass==1) n=screenNormal;
         else {
             // Stage geometry is contained well inside its cell, including normal samples.

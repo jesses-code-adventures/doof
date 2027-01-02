@@ -72,7 +72,7 @@ pub fn campsite_layout(stages: [Stage], paths: [Trail], trucks: [Truck]) -> Vec<
             let radius = camp.radius_x + 3.0
             let clear = true
             for stage in stages {
-                if distance(camp.center, stage.center) < radius + 19.0 * stage.scale { clear = false }
+                if distance(camp.center, stage.center) < radius + 21.0 * stage.scale { clear = false }
             }
             for other in camps {
                 if distance(camp.center, other.center) < radius + other.radius_x + 5.0 { clear = false }

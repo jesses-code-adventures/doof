@@ -65,7 +65,7 @@ function ensureAudio(rig) {
       track.panner.panningModel = "equalpower";
       // Blood owns attenuation; applying Web Audio's distance law too would double it.
       track.panner.rolloffFactor = 0;
-      setPosition(track.panner, track.x, 1.7, track.z, rig.audio.currentTime);
+      setPosition(track.panner, track.x, track.y ?? 1.7, track.z, rig.audio.currentTime);
       source.connect(track.analyser).connect(track.filters[0]).connect(track.filters[1])
         .connect(track.gain).connect(track.panner).connect(rig.master);
     }

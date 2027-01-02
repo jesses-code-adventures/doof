@@ -1,0 +1,74 @@
+namespace bush
+
+test "terrain keeps distinct low and high stage clearings flat including games and approaches" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"},{"title":"E"},{"title":"F"}]}"#)
+    assert stage_height(s.stages[1u64], 1u64) < terrain_base(s.stages[1u64].center) - 2.7
+    assert stage_height(s.stages[2u64], 2u64) > terrain_base(s.stages[2u64].center) + 3.1
+    for i in 0..s.stages.len() {
+        let stage = s.stages[i]
+        for x in [-13.0f32, 0.0, 13.0] {
+            for z in [-5.0f32, 0.0, 14.0] {
+                let p = crowd_world(stage, Point { x, z })
+                assert std.f32.abs(ground_height(p, s.stages, s.camps) - stage_height(stage, i)) < 0.0001
+            }
+        }
+    }
+    assert !s.games.is_empty()
+    for game in s.games {
+        let h = ground_height(game.pos, s.stages, s.camps)
+        assert std.f32.abs(ground_height(game.approach, s.stages, s.camps) - h) < 0.0001
+        for x in [-0.8f32, 0.8] {
+            for z in [-2.0f32, 2.0] {
+                assert std.f32.abs(ground_height(game_point(game, x, z), s.stages, s.camps) - h) < 0.0001
+            }
+        }
+    }
+}
+
+test "camp footprints chairs and parked cars share flat ground with gentle connected shoulders" {
+    let stages = layout(7u64)
+    let paths = trails(stages)
+    let crowds = crowd_layout(stages, paths)
+    let trucks = truck_layout(stages, paths, crowds)
+    let camps = campsite_layout(stages, paths, trucks)
+    assert camps.len() >= 2u64
+    for camp in camps {
+        let h = ground_height(camp.center, stages, camps)
+        for kind in 0..3u64 {
+            let props = if kind == 0u64 { camp.tents } else if kind == 1u64 { camp.cars } else { camp.chairs }
+            for prop in props {
+                for x in [-1.4f32, 1.4] {
+                    for z in [-2.6f32, 2.6] {
+                        let p = Point { x: prop.pos.x + std.f32.cos(prop.yaw) * x - std.f32.sin(prop.yaw) * z,
+                                        z: prop.pos.z + std.f32.sin(prop.yaw) * x + std.f32.cos(prop.yaw) * z }
+                        assert std.f32.abs(ground_height(p, stages, camps) - h) < 0.0001
+                    }
+                }
+            }
+        }
+    }
+    for path in paths {
+        for step in 0..=200u64 {
+            let t = step.to_f32() / 200.0
+            let p = Point { x: path.a.x + (path.c.x - path.a.x) * t, z: path.a.z + (path.c.z - path.a.z) * t }
+            let h = ground_height(p, stages, camps)
+            assert std.f32.abs(h) < 7.0 && h == ground_height(p, stages, camps)
+            assert std.f32.abs(ground_height(Point { x: p.x + 0.1, z: p.z }, stages, camps) - h) < 0.08
+            assert std.f32.abs(ground_height(Point { x: p.x, z: p.z + 0.1 }, stages, camps) - h) < 0.08
+        }
+    }
+}
+
+test "camera height adds terrain to walking jumping and seated eye offsets" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"},{"title":"C"}]}"#)
+    s.pos = front(s.stages[2u64], 18.0)
+    let floor = ground_height(s.pos, s.stages, s.camps)
+    assert std.f32.abs(camera_height(s) - floor - EYE_HEIGHT) < 0.00001
+    s.jump_height = 0.75
+    assert std.f32.abs(camera_height(s) - floor - EYE_HEIGHT - 0.75) < 0.00001
+    s.playing_game = .Some(0u64)
+    assert std.f32.abs(camera_height(s) - floor - 1.18) < 0.00001
+    assert shader(false).contains("groundRay") && !shader(false).contains("t=-ro.y/rd.y")
+    assert festival_vertex(false).contains("groundHeight(a_instance.xy)")
+    assert !festival_shader(false).contains("if(v_world.y<0.)")
+}

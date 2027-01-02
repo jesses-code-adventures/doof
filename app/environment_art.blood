@@ -112,7 +112,8 @@ pub fn draw_environment(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
 }
 
 pub fn environment_vertex() -> str {
-    r#"#version 300 es
+    let terrain = terrain_glsl()
+    let body = r#"
 precision highp float;
 layout(location=0) in vec3 a_position;
 layout(location=1) in vec3 a_normal;
@@ -135,7 +136,9 @@ void main() {
     p*=vec3(a_tree.w,a_plant.x,a_tree.w);
     float c=cos(a_tree.z),s=sin(a_tree.z);
     p.xz=mat2(c,s,-s,c)*p.xz;
-    v_world=p+vec3(a_tree.x,0,a_tree.y);
+    v_world=p+vec3(a_tree.x,groundHeight(a_tree.xy),a_tree.y);
+    if(p.y<1.2) v_world.y+=
+        (groundHeight(v_world.xz)-groundHeight(a_tree.xy))*(1.-smoothstep(0.,1.2,p.y));
     vec3 n=normalize(a_normal/vec3(a_tree.w,a_plant.x,a_tree.w));
     n.xz=mat2(c,s,-s,c)*n.xz;
     v_normal=n; v_color=a_color; v_plant=a_plant; v_tex=a_uv;
@@ -146,6 +149,7 @@ void main() {
         -p.z*(125.+.03)/(125.-.03)-2.*125.*.03/(125.-.03),-p.z);
     v_uv=gl_Position.xy/gl_Position.w*.5+.5;
 }"#
+    "#version 300 es\nprecision highp float;\n$terrain\n$body"
 }
 
 pub fn plant_lighting() -> str {
@@ -199,7 +203,8 @@ void main() {
 }
 
 pub fn canopy_vertex() -> str {
-    r#"#version 300 es
+    let terrain = terrain_glsl()
+    let body = r#"
 precision highp float;
 layout(location=0) in vec4 a_tree;
 layout(location=1) in vec4 a_plant;
@@ -217,7 +222,7 @@ void main() {
     vec2 local=mat2(c,-s,s,c)*toward;
     float angle=mod(atan(-local.y,local.x)+6.2831853,6.2831853)/.78539816;
     float height=corner.y*u_bounds.y-.2;
-    vec3 p=vec3(a_tree.x,height*a_plant.x,a_tree.y);
+    vec3 p=vec3(a_tree.x,groundHeight(a_tree.xy)+height*a_plant.x,a_tree.y);
     p.xz+=right*((corner.x*2.-1.)*u_bounds.x*a_tree.w);
     p.x+=sin(u_time*.65+a_plant.y*19.+height*.4)*smoothstep(.5,13.,height)*.1;
     v_world=p; v_tex=corner; v_plant=a_plant; v_frame=vec4(u_model,angle,a_tree.z,u_bounds.x*a_tree.w);
@@ -228,6 +233,7 @@ void main() {
         -p.z*(125.+.03)/(125.-.03)-2.*125.*.03/(125.-.03),-p.z);
     v_uv=gl_Position.xy/gl_Position.w*.5+.5;
 }"#
+    "#version 300 es\nprecision highp float;\n$terrain\n$body"
 }
 
 pub fn canopy_shader() -> str {
