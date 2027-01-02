@@ -1,0 +1,32 @@
+namespace bush
+
+test "chess pointer messages reject malformed illegal stale and paused drops" {
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"}]}"#)
+    let cmds = web.Cmds.new<Msg>()
+    s.entered = true; s.paused = false; s.environment_ready = true
+    s.pos = game_point(s.games[0u64], 1.5, 1.35)
+    assert sit_at_game(mut s)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-start\nbad", mut cmds)
+    assert s.chess.selected is .None
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-start\n52", mut cmds)
+    assert s.chess.selected == .Some(52u64)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-end\n52,28", mut cmds)
+    assert s.chess.moves.is_empty() && s.chess.selected is .None
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-start\n52", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-end\ninvalid", mut cmds)
+    assert s.chess.moves.is_empty()
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-cancel\n", mut cmds)
+    assert s.chess.selected is .None
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-end\n52,36", mut cmds)
+    assert s.chess.moves.is_empty()
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-start\n52", mut cmds)
+    pause(mut s, mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-end\n52,36", mut cmds)
+    assert s.chess.moves.is_empty()
+    s.paused = false
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-end\n52,36", mut cmds)
+    assert s.chess.moves.is_empty()
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-start\n52", mut cmds)
+    let _ = notify(mut s, HOST_PORT.to_u32(), 0u32, "platform\ngame-drag-end\n52,36", mut cmds)
+    assert s.chess.moves.len() == 1u64 && s.chess.position.board[36u64] == 1i32
+}

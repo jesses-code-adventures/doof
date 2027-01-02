@@ -180,6 +180,7 @@ pub fn pause(mut s: State, mut cmds: web.Cmds<Msg>) {
     if !s.entered { return }
     s.paused = true
     clear_input(mut s)
+    if s.chess.promotion is .None { s.chess.selected = .None }
     update_screen(mut s, mut cmds)
     sound(s, mut cmds)
 }
@@ -485,6 +486,18 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         else if p.event == "resume" { enter(mut s, mut cmds); return true }
         else if p.event == "pause" { pause(mut s, mut cmds); return true }
         else if p.event == "game-leave" { leave_game(mut s, mut cmds); return true }
+        else if p.event == "game-drag-start" && s.playing_game is .Some(_) && !s.paused {
+            return chess_drag_start(mut s.chess, std.num.parse_u64(p.data) ?? 64u64)
+        } else if p.event == "game-drag-end" && s.playing_game is .Some(_) && !s.paused {
+            let from = std.num.parse_u64(part(p.data, ",", 0u64)) ?? 64u64
+            let to = std.num.parse_u64(part(p.data, ",", 1u64)) ?? 64u64
+            let moved = chess_drop(mut s.chess, from, to)
+            if moved && s.chess.promotion is .Some(_) { port(mut cmds, r#"{"kind":"game-focus"}"#) }
+            return true
+        } else if p.event == "game-drag-cancel" {
+            if s.chess.promotion is .None { s.chess.selected = .None }
+            return true
+        }
         else if p.event == "game-focus" && s.playing_game is .Some(_) {
             let i = std.num.parse_u64(p.data) ?? 64u64
             if i < 64u64 { s.chess.focus = i; return true }

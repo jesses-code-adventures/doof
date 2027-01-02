@@ -33,6 +33,30 @@ pub struct ChessKey { pub board: Vec<i32>, pub white: bool, pub castle: u32, pub
 pub enum ChessResult { Playing, WhiteWon, BlackWon, Stalemate, Repetition, Insufficient, FiftyMove }
 
 @derive(web.Wire)
+pub struct ChessNode {
+    pub position: ChessPosition
+    pub moves: Vec<ChessMove>
+    pub incoming: Option<ChessMove>
+    pub depth: u64
+    pub quiet: u64
+    pub ply: u64
+    pub next: u64 = 0u64
+    pub alpha: i32
+    pub beta: i32
+    pub best: i32
+    pub best_move: Option<ChessMove> = .None
+    pub finished: bool = false
+}
+
+@derive(web.Wire)
+pub struct ChessSearch {
+    pub stack: Vec<ChessNode> = []
+    pub depth: u64 = 1u64
+    pub nodes: u64 = 0u64
+    pub best: Option<ChessMove> = .None
+}
+
+@derive(web.Wire)
 pub struct ChessGame {
     pub position: ChessPosition = ChessPosition {}
     pub legal: Vec<ChessMove> = []
@@ -45,9 +69,7 @@ pub struct ChessGame {
     pub check: bool = false
     pub focus: u64 = 52u64
     pub confirm_new: bool = false
-    pub ai_next: u64 = 0u64
-    pub ai_best: Option<ChessMove> = .None
-    pub ai_score: i32 = -1000000i32
+    pub search: ChessSearch = ChessSearch {}
 }
 
 pub fn chess_abs(n: i32) -> i32 { if n < 0i32 { 0i32 - n } else { n } }
@@ -255,7 +277,7 @@ pub fn chess_play(mut g: ChessGame, m: ChessMove) -> bool {
     g.history.push(chess_key(g.position, g.legal))
     g.position = chess_after(g.position, m)
     g.last = .Some(m); g.selected = .None; g.promotion = .None
-    g.ai_next = 0u64; g.ai_best = .None; g.ai_score = -1000000i32
+    g.search = ChessSearch {}
     chess_refresh(mut g)
     let prefix = if piece == 1i32 { "" } else { ["", "", "N", "B", "R", "Q", "K"][piece.to_u64()] }
     let label = if piece == 6i32 && m.to == m.from + 2u64 { "O-O" }
@@ -282,42 +304,109 @@ pub fn chess_select(mut g: ChessGame, square: u64) -> bool {
     true
 }
 
+pub fn chess_drag_start(mut g: ChessGame, from: u64) -> bool {
+    if from >= 64u64 || !g.position.white || g.result != .Playing || g.promotion is .Some(_) || g.confirm_new || g.position.board[from] <= 0i32 { return false }
+    g.selected = .Some(from); g.focus = from
+    true
+}
+
+pub fn chess_drop(mut g: ChessGame, from: u64, to: u64) -> bool {
+    if from >= 64u64 || to >= 64u64 || g.selected != .Some(from) { return false }
+    let legal = for m in g.legal { if m.from == from && m.to == to { break true } } else { false }
+    if !legal { g.selected = .None; return false }
+    chess_select(mut g, to)
+}
+
+pub fn chess_value(kind: i32) -> i32 { [0i32,100,320,335,500,900,20000][kind.to_u64()] }
+
 pub fn chess_evaluation(p: ChessPosition) -> i32 {
     let score = 0i32
-    let values: [i32; 7] = [0i32,100,320,335,500,900,0]
     for i in 0..64u64 {
         let piece = p.board[i]; let kind = chess_abs(piece)
         if kind == 0i32 { continue }
         let x = (i % 8u64).to_i32(); let y = (i / 8u64).to_i32()
         let center = 14i32 - chess_abs(x * 2i32 - 7i32) - chess_abs(y * 2i32 - 7i32)
         let advance = if piece > 0i32 { 7i32 - y } else { y }
-        let bonus = if kind == 1i32 { advance * 7i32 + center } else if kind == 2i32 || kind == 3i32 { center * 5i32 } else { 0i32 }
-        score += (values[kind.to_u64()] + bonus) * (if piece < 0i32 { 1i32 } else { -1i32 })
+        let bonus = if kind == 1i32 { advance * 7i32 + center }
+            else if kind == 2i32 || kind == 3i32 { center * 5i32 }
+            else if kind == 6i32 { if advance < 2i32 && (x < 3i32 || x > 5i32) { 25i32 } else { 0i32 - center * 3i32 } }
+            else { 0i32 }
+        score += (chess_value(kind) + bonus) * (if piece < 0i32 { 1i32 } else { -1i32 })
     }
     score
 }
 
-// shortcut: two-ply club-beginner opponent; evaluate one candidate per frame, not a blocking full search.
+pub fn chess_capture(p: ChessPosition, m: ChessMove) -> bool {
+    p.board[m.to] != 0i32 || chess_abs(p.board[m.from]) == 1i32 && m.from % 8u64 != m.to % 8u64
+}
+
+pub fn chess_order_score(p: ChessPosition, m: ChessMove) -> i32 {
+    let victim = if p.board[m.to] != 0i32 { chess_value(chess_abs(p.board[m.to])) } else if chess_capture(p, m) { 100i32 } else { 0i32 }
+    victim * 16i32 + chess_value(m.promotion) - chess_value(chess_abs(p.board[m.from]))
+}
+
+pub fn chess_search_node(p: ChessPosition, depth: u64, quiet: u64, ply: u64, alpha: i32, beta: i32, incoming: Option<ChessMove>, preferred: Option<ChessMove>) -> ChessNode {
+    let all = chess_legal(p)
+    let check = chess_in_check(p, p.white)
+    let stand = chess_evaluation(p) * (if p.white { -1i32 } else { 1i32 })
+    let best = if depth == 0u64 && !check { stand } else { -1000000i32 }
+    let finished = false
+    if all.is_empty() { best = if check { -100000i32 + ply.to_i32() } else { 0i32 }; finished = true }
+    else if chess_insufficient(p) || p.halfmove >= 100u64 { best = 0i32; finished = true }
+    else if depth == 0u64 && (quiet == 0u64 || !check && stand >= beta) { best = stand; finished = true }
+    let moves: Vec<ChessMove> = []
+    if !finished {
+        for m in all { if depth > 0u64 || check || chess_capture(p, m) || m.promotion > 0i32 { moves.push(m) } }
+        moves.sort_by { a, b =>
+            let sa = if preferred == .Some(a) { 1000000i32 } else { chess_order_score(p, a) }
+            let sb = if preferred == .Some(b) { 1000000i32 } else { chess_order_score(p, b) }
+            sb.cmp(sa)
+        }
+    }
+    ChessNode { position: p.clone(), moves: move moves, incoming, depth, quiet, ply, alpha: std.num.max(alpha, best), beta, best, finished }
+}
+
+// shortcut: depth three plus two capture/evasion plies, capped at 4,000 nodes; use a larger budget only after phone profiling.
 pub fn chess_think(mut g: ChessGame) -> bool {
     if g.position.white || g.result != .Playing || g.confirm_new { return false }
-    if g.ai_next < g.legal.len() {
-        let m = g.legal[g.ai_next]
-        let after = chess_after(g.position, m)
-        let replies = chess_legal(after)
-        let score = 1000000i32
-        if replies.is_empty() { score = if chess_in_check(after, true) { 100000i32 } else { 0i32 } }
-        else {
-            for reply in replies {
-                let leaf = chess_after(after, reply)
-                let value = if chess_insufficient(leaf) || leaf.halfmove >= 100u64 { 0i32 } else { chess_evaluation(leaf) }
-                score = std.num.min(score, value)
-            }
+    for _ in 0..32u64 {
+        if g.search.nodes >= 4000u64 {
+            return chess_play(mut g, g.search.best ?? g.legal[0u64])
         }
-        if score > g.ai_score { g.ai_best = .Some(m); g.ai_score = score }
-        g.ai_next += 1u64
-        return false
+        if g.search.stack.is_empty() {
+            g.search.stack.push(chess_search_node(g.position, g.search.depth, 2u64, 0u64, -1000000i32, 1000000i32, .None, g.search.best))
+            g.search.nodes += 1u64
+            continue
+        }
+        let node = g.search.stack.pop() catch { std.NotFound {} => return false }
+        if node.finished || node.next >= node.moves.len() || node.alpha >= node.beta {
+            if g.search.stack.is_empty() {
+                g.search.best = node.best_move
+                if g.search.depth >= 3u64 || node.best > 99000i32 {
+                    return chess_play(mut g, g.search.best ?? g.legal[0u64])
+                }
+                g.search.depth += 1u64
+            } else {
+                let parent = g.search.stack.len() - 1u64
+                let score = 0i32 - node.best
+                if score > g.search.stack[parent].best {
+                    g.search.stack[parent].best = score
+                    g.search.stack[parent].best_move = node.incoming
+                }
+                g.search.stack[parent].alpha = std.num.max(g.search.stack[parent].alpha, score)
+            }
+        } else {
+            let m = node.moves[node.next]
+            node.next += 1u64
+            let child = chess_search_node(chess_after(node.position, m),
+                if node.depth > 0u64 { node.depth - 1u64 } else { 0u64 },
+                if node.depth > 0u64 { node.quiet } else { node.quiet - 1u64 },
+                node.ply + 1u64, 0i32 - node.beta, 0i32 - node.alpha, .Some(m), .None)
+            g.search.stack.push(move node)
+            g.search.stack.push(move child)
+            g.search.nodes += 1u64
+        }
     }
-    if g.ai_best is .Some(m) { return chess_play(mut g, m) }
     false
 }
 

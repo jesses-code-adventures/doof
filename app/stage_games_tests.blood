@@ -124,11 +124,11 @@ test "Blood game controls validate promotion freeze the opponent away from the t
     chess_test_move(mut s.chess, 52u64, 36u64)
     s.paused = true
     let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1000,50", mut cmds)
-    assert s.chess.ai_next == 0u64
+    assert s.chess.search.nodes == 0u64
     s.paused = false
     leave_game(mut s, mut cmds)
     let _ = notify(mut s, HOST_RAF.to_u32(), 8u32, "1050,50", mut cmds)
-    assert s.chess.ai_next == 0u64 && s.chess.moves.len() == 1u64
+    assert s.chess.search.nodes == 0u64 && s.chess.moves.len() == 1u64
     assert sit_at_game(mut s)
     let _ = on(mut s, .ChessNew, Event.empty(), mut cmds)
     assert s.chess.confirm_new && s.chess.moves.len() == 1u64

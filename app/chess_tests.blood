@@ -122,15 +122,54 @@ test "Blood opponent evaluates incrementally finds mate and leaves the board unt
     assert !chess_think(mut g)
     chess_test_move(mut g, 53u64, 45u64); chess_test_move(mut g, 12u64, 28u64); chess_test_move(mut g, 54u64, 38u64)
     let key = chess_key(g.position, g.legal)
-    let choices = g.legal.len()
-    assert choices > 0u64
     g.confirm_new = true
-    assert !chess_think(mut g) && g.ai_next == 0u64
+    assert !chess_think(mut g) && g.search.nodes == 0u64
     g.confirm_new = false
-    for n in 0..choices {
-        assert !chess_think(mut g)
-        assert g.ai_next == n + 1u64 && chess_same_key(key, chess_key(g.position, g.legal))
+    assert !chess_think(mut g) && g.search.nodes > 0u64 && !g.search.stack.is_empty()
+    let paused_nodes = g.search.nodes
+    g.confirm_new = true
+    assert !chess_think(mut g) && g.search.nodes == paused_nodes
+    g.confirm_new = false
+    let finished = false
+    for _ in 0..1000u64 {
+        let before = g.search.nodes
+        if chess_think(mut g) { finished = true; break }
+        assert g.search.nodes > before && g.search.nodes - before <= 35u64
+        assert chess_same_key(key, chess_key(g.position, g.legal))
     }
-    assert chess_think(mut g) && g.result == .BlackWon
+    assert finished && g.result == .BlackWon && g.search.stack.is_empty()
     assert !chess_think(mut g)
+}
+
+test "deeper Blood opponent rejects a free queen that allows back rank mate" {
+    let fen = "6k1/5ppp/8/8/8/1q6/1Q3PPP/4R1K1 b - - 0 1"
+    let trap = chess_fixture(fen)
+    chess_test_move(mut trap, 41u64, 49u64)
+    chess_test_move(mut trap, 60u64, 4u64)
+    assert trap.result == .WhiteWon
+    let g = chess_fixture(fen)
+    let finished = false
+    for _ in 0..1000u64 { if chess_think(mut g) { finished = true; break } }
+    assert finished && g.last != .Some(ChessMove { from: 41u64, to: 49u64 })
+    for reply in g.legal {
+        let p = chess_after(g.position, reply)
+        assert !(chess_in_check(p, false) && chess_legal(p).is_empty())
+    }
+}
+
+test "drag and drop shares Blood legality and promotion with click to move" {
+    let g = new_chess()
+    assert !chess_drag_start(mut g, 12u64) && !chess_drag_start(mut g, 64u64)
+    assert !chess_drop(mut g, 52u64, 36u64)
+    assert chess_drag_start(mut g, 52u64)
+    assert !chess_drop(mut g, 52u64, 28u64) && g.selected is .None
+    assert g.moves.is_empty() && g.position.board[52u64] == 1i32
+    assert chess_drag_start(mut g, 52u64)
+    assert chess_drop(mut g, 52u64, 36u64) && g.position.board[36u64] == 1i32
+    assert !chess_drag_start(mut g, 51u64) && !chess_drop(mut g, 51u64, 35u64)
+    let promotion = chess_fixture("7k/P7/8/8/8/8/8/7K w - - 0 1")
+    assert chess_drag_start(mut promotion, 8u64) && chess_drop(mut promotion, 8u64, 0u64)
+    assert promotion.promotion is .Some(_) && promotion.position.board[8u64] == 1i32
+    chess_test_move(mut promotion, 8u64, 0u64, 2i32)
+    assert promotion.position.board[0u64] == 2i32
 }

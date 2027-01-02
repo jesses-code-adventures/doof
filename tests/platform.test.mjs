@@ -74,7 +74,7 @@ video.dataset = {};
 let fullscreenRequests = 0;
 video.requestFullscreen = () => { fullscreenRequests++; document.fullscreenElement = video; return Promise.resolve(); };
 document.exitFullscreen = () => { document.fullscreenElement = null; return Promise.resolve(); };
-el.querySelector = (q) => q === "#world" ? canvas : q === "#stage-video-0" ? video : menu;
+el.querySelector = (q) => q === "#world" ? canvas : q === "#stage-video-0" ? video : q === "#pause-menu" ? menu : null;
 const messages = [];
 hook.mounted(el, { push: (...args) => messages.push(args) });
 assert.deepEqual(contextRequest, {

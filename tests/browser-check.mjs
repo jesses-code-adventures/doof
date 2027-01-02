@@ -85,7 +85,7 @@ run: try {
     document.addEventListener("input", e => {
       if(e.target.id !== "host-events") return;
       const m=JSON.parse(e.target.value);
-      if(m.kind===9 && /platform\\n(lock|fullscreen|pause)\\n/.test(m.payload) || m.kind===3 && m.payload.startsWith("Escape")){
+      if(m.kind===9 && /platform\\n(lock|fullscreen|pause|game-[^\\n]+)\\n/.test(m.payload) || m.kind===3 && m.payload.startsWith("Escape")){
         __hostEvents.push(m); if(__hostEvents.length>30)__hostEvents.shift();
       }
     }, true);

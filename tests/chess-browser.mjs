@@ -37,12 +37,35 @@ export async function checkChess({ evaluate, wait, click, send, key, walkTo, esc
   const board = "document.querySelector('#stage-game')";
   const square = q => `${board}.querySelector('[data-square=${q}]')`;
   const choose = async q => evaluate(`${square(q)}.click()`);
+  const point = q => evaluate(`(() => {const r=${square(q)}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  const mouseDrag = async (from, destination) => {
+    const a = await point(from), b = typeof destination === "string" ? await point(destination) : destination;
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...a });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...a, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: a.x+10, y: a.y-10, button: "left", buttons: 1 });
+    await wait("!!document.querySelector('#chess-drag-piece')");
+    await wait("!!document.querySelector('.chess-square.selected[data-drag-source]')");
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...b, button: "left", buttons: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...b, button: "left", buttons: 0, clickCount: 1 });
+    await wait("!document.querySelector('#chess-drag-piece')");
+  };
+  const layout = await evaluate(`(() => {
+    const b=document.querySelector("#chess-board").getBoundingClientRect(),m=document.querySelector("#chess-moves").getBoundingClientRect(),p=document.querySelector(".chess").getBoundingClientRect();
+    return {board:b.width,right:b.right,historyX:m.x,historyHeight:m.height,panel:p.width,inside:p.left>=0&&p.right<=innerWidth&&p.top>=0&&p.bottom<=innerHeight};
+  })()`);
+  assert.ok(layout.board>650 && layout.panel>950 && layout.historyX>layout.right && layout.historyHeight>500 && layout.inside, "desktop chess should be a large board with a right-hand move column");
+  assert.ok(await evaluate("!document.querySelector('#chess-help') && !document.querySelector('#stage-game').textContent.includes('One more game') && document.querySelector('#chess-leave').textContent==='' && !!document.querySelector('#chess-leave').getAttribute('aria-label')"));
   assert.ok(await evaluate(`${square("h1")}.classList.contains('light') && ${square("a1")}.classList.contains('dark')`), "White's right-hand corner must be light");
   const seated = await evaluate("__frames.at(-1)");
   await key("KeyW", true);
   await evaluate("new Promise(r=>setTimeout(r,200))");
   await key("KeyW", false);
   assert.ok(await evaluate(`Math.hypot(__frames.at(-1).x-${seated.x},__frames.at(-1).z-${seated.z})<.001`), "board shortcuts must not walk away from the chair");
+  await mouseDrag("g1", "g3");
+  assert.equal(await evaluate("document.querySelector('#chess-moves').dataset.ply"), "0", "illegal drag must leave the match unchanged");
+  await mouseDrag("g1", { x: layout.right+40, y: 250 });
+  assert.equal(await evaluate("document.querySelector('#chess-moves').dataset.ply"), "0", "dropping outside the board must cancel");
+  assert.match(await evaluate(`${square("g1")}.getAttribute('aria-label')`), /White knight/);
   await choose("e2");
   assert.ok(await evaluate(`${square("e4")}.classList.contains('legal')`));
   await choose("e5");
@@ -50,7 +73,10 @@ export async function checkChess({ evaluate, wait, click, send, key, walkTo, esc
   await wait(`${media}?.readyState>=2 && !${media}.paused && ${media}.currentTime>0`);
   const clock = await evaluate(`${media}.currentTime`);
   await choose("e2"); await choose("e4");
-  await wait(`${board}.querySelector('#chess-moves').textContent.trim().split(' ').length>=3 && ${board}.querySelector('#chess-status').textContent.includes('Your turn')`);
+  await wait(`__chessProps[22].some(p=>Math.hypot(p[0]-${x}+Math.sin(${yaw})*.05-Math.cos(${yaw})*.05,p[1]-${z}-Math.cos(${yaw})*.05-Math.sin(${yaw})*.05)<.001)`);
+  await evaluate("window.__recordChessProps=false; __renderTimes=[]");
+  await wait(`${board}.querySelector('#chess-moves').dataset.ply==='2' && ${board}.querySelector('#chess-status').textContent.includes('Your turn')`);
+  const thinking = await evaluate(`(() => {const t=__renderTimes,d=t.slice(1).map((n,i)=>n-t[i]).sort((a,b)=>a-b);return {frames:t.length,fps:1000*(t.length-1)/(t.at(-1)-t[0]),p95ms:d[Math.floor(d.length*.95)]};})()`);
   assert.ok(await evaluate(`__media.every(m=>!m.paused) && (${media}.currentTime>${clock} || ${clock}>${media}.duration-2)`), "the stage song must keep playing through a real Blood opponent move");
   assert.ok(await evaluate(`${square("e4")}.getAttribute('aria-label').includes('White pawn')`));
   assert.ok(await evaluate(`__chessProps[22].some(p=>Math.hypot(p[0]-${x}+Math.sin(${yaw})*.05-Math.cos(${yaw})*.05,p[1]-${z}-Math.cos(${yaw})*.05-Math.sin(${yaw})*.05)<.001)`), "world pawn must move from e2 to e4");
@@ -63,8 +89,8 @@ export async function checkChess({ evaluate, wait, click, send, key, walkTo, esc
   await click(".quiet-button");
   await wait("document.querySelector('#pause-menu').open && __media.every(m=>m.paused)");
   const gpu = await evaluate(`(${renderPerformance.toString()})()`);
-  await Bun.write("target/chess-performance.json", JSON.stringify({ cadence, ...gpu }, null, 2));
-  console.log("Chess live profile", { cadence, ...gpu });
+  await Bun.write("target/chess-performance.json", JSON.stringify({ thinking, cadence, ...gpu }, null, 2));
+  console.log("Chess live profile", { thinking, cadence, ...gpu });
   assert.ok(await evaluate(`${board}.querySelector('#chess-new').disabled`), "pause disables the game as well as the song");
   await click("#resume");
   await wait("!document.querySelector('#pause-menu').open && __media.every(m=>!m.paused)");
@@ -80,9 +106,22 @@ export async function checkChess({ evaluate, wait, click, send, key, walkTo, esc
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
   assert.equal(await evaluate("document.activeElement.dataset.square"), "f1", "arrow keys navigate the board without walking");
-  await choose("d2"); await choose("d4");
-  await wait(`${board}.querySelector('#chess-status').textContent.includes('Your turn')`);
-  assert.ok(await evaluate(`${board}.querySelector('#chess-moves').textContent.includes('2. d2–d4')`), "Blood opponent completes a second reply");
+  await evaluate("document.querySelector('#chess-moves').style.maxHeight='32px'");
+  await mouseDrag("d2", "d4");
+  try {
+    await wait(`${board}.querySelector('#chess-moves').dataset.ply==='4' && ${board}.querySelector('#chess-status').textContent.includes('Your turn')`);
+  } catch (error) {
+    console.log("chess drag diagnostics", await evaluate("({ply:document.querySelector('#chess-moves').dataset.ply,status:document.querySelector('#chess-status').textContent,selected:document.querySelector('.chess-square.selected')?.dataset.square,events:__hostEvents})"));
+    throw error;
+  }
+  assert.equal(await evaluate("document.querySelectorAll('.chess-move-row')[1].children[1].textContent"), "d2–d4", "mouse drag must reach the native rules and the second history row");
+  await wait("document.querySelector('#chess-moves').scrollTop>0");
+  const scrolled = await evaluate("document.querySelector('#chess-moves').scrollTop");
+  await evaluate("document.querySelector('#chess-moves').focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
+  await wait(`document.querySelector('#chess-moves').scrollTop<${scrolled}`);
+  await evaluate("document.querySelector('#chess-moves').style.maxHeight=''");
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   await wait("innerWidth===390");
@@ -90,26 +129,47 @@ export async function checkChess({ evaluate, wait, click, send, key, walkTo, esc
   assert.ok(geometry.x>=0 && geometry.right<=390 && geometry.bottom<844, "touch board must fit the phone viewport");
   const mobile = await send("Page.captureScreenshot", { format: "png" });
   await Bun.write("target/chess-mobile.png", Buffer.from(mobile.data, "base64"));
-  // A native touch on a real board button, not a synthetic .click().
-  const touch = await evaluate(`(() => {const r=${square("g1")}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,id:1};})()`);
+  // Native touch tap, cancelled drag, and legal drag all use the same Blood rules.
+  const touch = { ...await point("b1"), id: 1 };
   await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
   await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await wait(`${square("g1")}.classList.contains('selected')`);
+  await wait(`${square("b1")}.classList.contains('selected')`);
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
+  await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...touch, x: touch.x+15, y: touch.y-15 }] });
+  await wait("!!document.querySelector('#chess-drag-piece')");
+  await send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await wait("!document.querySelector('#chess-drag-piece')");
+  assert.equal(await evaluate("document.querySelector('#chess-moves').dataset.ply"), "4");
+  const knight = { ...await point("b1"), id: 1 }, destination = { ...await point("c3"), id: 1 };
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [knight] });
+  await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [destination] });
+  await wait("!!document.querySelector('#chess-drag-piece')");
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await wait(`${board}.querySelector('#chess-moves').dataset.ply==='6' && ${board}.querySelector('#chess-status').textContent.includes('Your turn')`);
+  assert.match(await evaluate(`${square("c3")}.getAttribute('aria-label')`), /White knight/);
+  await send("Emulation.setDeviceMetricsOverride", { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
+  await wait("innerWidth===844");
+  assert.ok(await evaluate(`(() => {
+    const b=document.querySelector("#chess-board").getBoundingClientRect(),m=document.querySelector("#chess-moves").getBoundingClientRect(),p=document.querySelector(".chess").getBoundingClientRect();
+    return b.width>200 && m.left>b.right && p.top>=0 && p.bottom<=innerHeight && p.right<=innerWidth;
+  })()`), "landscape phone keeps the move column beside a fully visible board");
+  const landscape = await send("Page.captureScreenshot", { format: "png" });
+  await Bun.write("target/chess-landscape.png", Buffer.from(landscape.data, "base64"));
   await evaluate(`${board}.querySelector('#chess-new').click()`);
   await wait("!!document.querySelector('#chess-confirm')");
   await evaluate("document.querySelector('#chess-keep').click()");
   await wait("!document.querySelector('#chess-confirm')");
-  assert.ok(await evaluate("document.querySelector('#chess-moves').textContent.includes('2. d2–d4')"));
+  assert.equal(await evaluate("document.querySelector('#chess-moves').dataset.ply"), "6");
   await evaluate(`${board}.querySelector('#chess-new').click()`);
   await wait("!!document.querySelector('#chess-confirm')");
   await evaluate("document.querySelector('#chess-restart').click()");
   await wait("document.querySelector('#chess-moves').textContent===''");
   assert.ok(await evaluate(`${square("e2")}.getAttribute('aria-label').includes('White pawn')`));
-  await evaluate(`${board}.querySelector('#chess-leave').click()`);
+  await click("#chess-leave");
   await wait("document.querySelector('#stage-game').hidden && !__frames.at(-1).paused");
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate("world.getContext('webgl2').getError()"), 0);
   assert.ok(await evaluate("performance.getEntriesByType('resource').every(r=>!r.name.includes('/games/'))"), "chess rules, opponent and UI must run in Blood/WASM, not a JS game module");
-  console.log("Blood chess browser passed: one table, seated camera, pointer-lock release, legal moves + incremental replies, live world pieces, uninterrupted song, pause, leave/return, native phone touch and confirmed rematch.");
+  console.log("Blood chess browser passed: large minimal overlay, right-hand scrolling history, click/mouse/touch moves, illegal/off-board/cancelled drags, deeper incremental replies, live world pieces, music, pause, leave/return and rematch.");
 }

@@ -99,6 +99,7 @@ pub fn leave_game(mut s: State, mut cmds: web.Cmds<Msg>) {
     s.playing_game = .None
     s.pos = s.game_return; s.pitch = 0.05
     clear_input(mut s)
+    if s.chess.promotion is .None { s.chess.selected = .None }
     port(mut cmds, r#"{"kind":"stage-game","open":false}"#)
     port(mut cmds, r#"{"kind":"focus"}"#)
     update_hud(mut s)

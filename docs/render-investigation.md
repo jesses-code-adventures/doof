@@ -10,32 +10,49 @@ a table plus six live-instanced piece models: **28 models, 99,143 vertices,
 6,242,296 bytes**. No game-specific asset request, JS dependency or worker.
 
 The rules, history, selection, promotion, rematch UI and opponent all run in
-Blood. The two-ply opponent evaluates one root candidate per animation frame;
-walking is frozen while seated, not the song/crowd clocks. Pausing or leaving
+Blood. The opponent uses iterative deepening through three plies, ordered
+alpha-beta pruning and up to two capture/check-evasion extension plies.
+Its explicit stack runs 32 transitions per frame, capped at 4,000 nodes per
+reply; the last completed iteration supplies the move if the cap is reached.
+King safety supplements the existing material/development evaluation.
+The overlay now uses a large centered board, X close control and a scrolling
+right-hand move column; narrow phones stack history below the board.
+Mouse/touch dragging only sends square indices through the browser bridge;
+Blood validates every drop through the same legal list as click-to-move.
+Pointer capture, drag image, cancellation and history scrolling are browser
+UI hooks, not a second game implementation.
+
+Walking is frozen while seated, not the song/crowd clocks. Pausing or leaving
 the table freezes the opponent. A match survives standing up, settings and
 context restoration in the same page visit, but not a reload. Draws by
 threefold repetition and fifty moves are automatic in this casual game.
 
-71 native tests pass, including published perft fixtures (8,902 starting-position leaves,
+74 native tests pass, including published perft fixtures (8,902 starting-position leaves,
 97,862 Kiwipete leaves, plus promotion, pinned-piece and en-passant fixtures),
 both castlings/rook rights, all promotions, end states, normalized repetition
-keys, incremental thinking, input validation and seating/reset lifecycle.
-Browser checks exercise actual Blood controls, two opponent replies, world
-piece matching, uninterrupted stage media, pause/resume, leave/return, a native
-phone-sized touch and confirmed/cancelled rematches.
+keys, bounded incremental search, input validation and seating/reset lifecycle.
+A back-rank-mate regression checks that the deeper opponent rejects a poisoned
+queen capture. Drag tests cover illegality, out-of-turn input, promotion and
+stale/paused drops. Browser checks exercise actual Blood controls, three
+opponent replies, desktop/portrait/landscape layout, mouse and touch drags,
+off-board/illegal/cancelled drops, scrolling move rows, world piece matching,
+uninterrupted stage media, pause/resume, leave/return and rematches.
 
 M1 Pro / ANGLE Metal, 1200×750 selected-detail canvas: seated live cadence
-**60 FPS**, **7.5–8.0 ms** whole-frame GPU time across seated runs, final distant
-target 618×386.
+**60 FPS** while thinking and idle, thinking p95 **16.8 ms** frame interval.
+Stable refinement runs measured **8.1–9.6 ms** whole-frame GPU time with
+adaptive distant targets from 631×394 to 697×435. These are separate runs,
+not an isolated feature-cost comparison.
 The first instrumented reading was 47 FPS; a CPU profile identified repeated
 test-only `getUniform` GPU synchronizations. Prop capture now does that read
 only while requested, rather than misreporting it as application load.
-Artifacts: `target/chess-{desktop,mobile}.png`, `target/chess-performance.json`.
+Artifacts: `target/chess-{desktop,mobile,landscape}.png`, `target/chess-performance.json`.
 Physical-phone GPU, thermal behaviour and screen-reader testing remain
 unverified. The opponent is deliberately basic, not tournament strength.
-One forced-restoration run hit the existing local `ERR_SOCKET_NOT_CONNECTED`
-asset-fetch failure; an unchanged full rerun passed. No fetch retry policy
-or general recovery fix is claimed here.
+Forced-restoration runs still sometimes hit the existing local asset-fetch
+connection resets. The full refinement suite passed on a preview server with
+a 128-connection listen backlog after the stock preview reset recovery
+requests. No application fetch retry or general recovery fix is claimed here.
 
 ## Campsite addition
 

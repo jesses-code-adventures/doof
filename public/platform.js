@@ -97,8 +97,81 @@ function lock(rig) {
 }
 
 function leaveGame(rig) {
+  cancelChessDrag(rig);
   rig.gameActive = false;
   rig.ctx.push("game-leave");
+}
+
+function cancelChessDrag(rig, notify = true) {
+  const drag = rig.chessDrag;
+  if (!drag) return;
+  rig.chessDrag = null;
+  drag.ghost?.remove();
+  drag.source.removeAttribute("data-drag-source");
+  drag.over?.removeAttribute("data-drag-over");
+  try { if (drag.capture?.hasPointerCapture(drag.id)) drag.capture.releasePointerCapture(drag.id); } catch {}
+  if (notify && drag.ghost) rig.ctx.push("game-drag-cancel");
+}
+
+// Pointer geometry and a drag image only; Blood validates selection, drops and promotions.
+function chessPointers(rig, signal) {
+  const el = rig.el;
+  el.addEventListener("pointerdown", e => {
+    if (!rig.gameActive || rig.paused || e.button !== 0 || e.isPrimary === false) return;
+    rig.chessClickUntil = 0;
+    const source = e.target.closest?.(".chess-square.white-piece:not(:disabled)");
+    if (!source) return;
+    cancelChessDrag(rig);
+    rig.chessDrag = { id: e.pointerId, source, from: source.dataset.index,
+      ply: el.querySelector("#chess-moves").dataset.ply, x: e.clientX, y: e.clientY };
+  }, { signal });
+  document.addEventListener("pointermove", e => {
+    const drag = rig.chessDrag;
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      const rect = drag.source.getBoundingClientRect();
+      drag.size = rect.width;
+      drag.ghost = document.createElement("span");
+      drag.ghost.id = "chess-drag-piece";
+      drag.ghost.setAttribute("aria-hidden", "true");
+      drag.ghost.textContent = drag.source.textContent;
+      Object.assign(drag.ghost.style, { width: `${drag.size}px`, height: `${drag.size}px`, fontSize: getComputedStyle(drag.source).fontSize, left: "0", top: "0" });
+      document.body.append(drag.ghost);
+      drag.source.setAttribute("data-drag-source", "");
+      // Keep capture off the buttons Blood patches during selection.
+      drag.capture = document.body;
+      try { drag.capture.setPointerCapture(e.pointerId); } catch {}
+      rig.ctx.push("game-drag-start", drag.from);
+    }
+    e.preventDefault();
+    drag.ghost.style.transform = `translate(${e.clientX - drag.size / 2}px,${e.clientY - drag.size / 2}px)`;
+    drag.over?.removeAttribute("data-drag-over");
+    drag.over = document.elementFromPoint(e.clientX, e.clientY)?.closest(".chess-square");
+    drag.over?.setAttribute("data-drag-over", "");
+  }, { signal });
+  document.addEventListener("pointerup", e => {
+    const drag = rig.chessDrag;
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.ghost) {
+      e.preventDefault();
+      rig.chessClickUntil = e.timeStamp + 300;
+      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest(".chess-square");
+      if (target) rig.ctx.push("game-drag-end", `${drag.from},${target.dataset.index}`);
+      else rig.ctx.push("game-drag-cancel");
+    }
+    cancelChessDrag(rig, false);
+  }, { signal });
+  for (const name of ["pointercancel", "lostpointercapture"]) document.addEventListener(name, e => {
+    if (rig.chessDrag?.id === e.pointerId && (name === "pointercancel" || e.target === rig.chessDrag.capture)) cancelChessDrag(rig);
+  }, { signal });
+  el.addEventListener("click", e => {
+    if (e.detail && e.timeStamp <= (rig.chessClickUntil || 0)) {
+      e.preventDefault(); e.stopImmediatePropagation(); rig.chessClickUntil = 0;
+    }
+  }, { capture: true, signal });
+  window.addEventListener("blur", () => cancelChessDrag(rig), { signal });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelChessDrag(rig); }, { signal });
 }
 
 function focusGame(rig) {
@@ -126,6 +199,7 @@ const hook = {
       ctx.push("localdev", "1");
     }
     const signal = rig.abort.signal;
+    chessPointers(rig, signal);
     const canvas = el.querySelector("#world");
     document.addEventListener("pointerlockchange", () => {
       const report = () => {
@@ -198,7 +272,7 @@ const hook = {
       }
     }, { capture: true, signal });
     window.addEventListener("keydown", (ev) => {
-      if (!rig.paused && !ev.target.closest?.("input, button, summary") &&
+      if (!rig.paused && !ev.target.closest?.("input, button, summary, #stage-game") &&
           ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(ev.key))
         ev.preventDefault();
     }, { signal });
@@ -218,7 +292,7 @@ const hook = {
     const msg = JSON.parse(data);
     if (msg.kind === "stage-game") {
       rig.gameActive = msg.open === true;
-      if (!rig.gameActive) return;
+      if (!rig.gameActive) { cancelChessDrag(rig); return; }
       // Mark active before releasing the mouse: this is sitting down, not pausing.
       if (document.pointerLockElement === el.querySelector("#world")) document.exitPointerLock();
       focusGame(rig);
@@ -268,6 +342,16 @@ const hook = {
     } else if (msg.kind === "frame") {
       const changed = rig.paused !== msg.paused;
       rig.paused = msg.paused;
+      if (rig.paused) cancelChessDrag(rig);
+      queueMicrotask(() => {
+        if (rig.abort.signal.aborted) return;
+        const moves = el.querySelector("#chess-moves");
+        if (moves && moves.dataset.ply !== rig.chessPly) {
+          rig.chessPly = moves.dataset.ply;
+          moves.scrollTop = moves.scrollHeight;
+          if (rig.chessDrag && rig.chessDrag.ply !== rig.chessPly) cancelChessDrag(rig);
+        }
+      });
       const menu = el.querySelector("#pause-menu");
       if (rig.paused && rig.started) {
         if (!menu.open) menu.showModal();
@@ -312,6 +396,7 @@ const hook = {
     const rig = rigs.get(el);
     if (!rig) return;
     rig.abort.abort();
+    cancelChessDrag(rig, false);
     rig.gameActive = false;
     if (document.fullscreenElement === rig.videoEl) document.exitFullscreen().catch(() => {});
     for (const t of rig.tracks) {

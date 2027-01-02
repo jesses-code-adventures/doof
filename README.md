@@ -220,16 +220,20 @@ stage, with an empty chair opposite. That stage is marked **Chess** in the
 pause menu’s stage directory. Walk up and press **E**, or tap **Sit down & play
 chess**. The camera sits at the table while the stage’s song keeps playing.
 
-You play White. Select a piece, then a highlighted destination; mouse, touch
-and keyboard work. Castling, en passant, all four promotions, checkmate,
+The board opens in a large, minimal overlay with an **X** close control and
+a scrolling move column on the right (below the board on narrow phones).
+You play White. **Drag a piece**, or select it then a highlighted destination;
+mouse, touch and keyboard work. Castling, en passant, all four promotions, checkmate,
 stalemate, repetition, insufficient material and the fifty-move rule are
-handled by the Blood rules engine. There is no clock. **Esc / Stand up** leaves
+handled by the Blood rules engine. There is no clock. **Esc / X** leaves
 the table without pausing; return to continue the same match. **New game**
 asks before discarding an unfinished match. Pause/settings still pauses both.
 
 Rules, state, opponent and board UI are all Blood/WASM, with no JavaScript
-chess library, worker or service. The simple two-ply opponent considers one
-candidate per animation frame so it doesn’t block the scene. Matches live
+chess library, worker or service. The opponent uses ordered alpha-beta search
+up to three plies deep, with capture/check-evasion extensions and basic king
+safety. Thinking is split into 32 search steps per frame, capped at 4,000 nodes
+per reply, so it doesn’t block the scene. Matches live
 for the current page visit only; reload starts fresh. This is a casual local
 opponent, not multiplayer or tournament-strength chess.
 
