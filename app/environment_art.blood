@@ -19,7 +19,7 @@ pub fn cache_plants(mut s: State) {
         for z in -10i32..=10i32 {
             let tx = cx + x.to_f32(); let tz = cz + z.to_f32()
             let seed = vegetation_byte(tx + 7.0, tz + 7.0).to_f32() / 255.0
-            if tree_exists(tx, tz, s.stages, s.paths, s.camps) {
+            if tree_exists(tx, tz, s.stages, s.paths, s.camps, s.games) {
                 let species = std.num.min(4u64, std.f32.floor(seed * 5.0).to_u64())
                 let bare = vegetation_byte(tx + 7.0, tz + 7.0).to_u64() % 5u64 == 0u64
                 s.plants.push(Plant {
@@ -33,7 +33,7 @@ pub fn cache_plants(mut s: State) {
                     s.plants.push(Plant { pos: Point { x: pos.x + 0.9, z: pos.z }, model: 12u64, seed, yaw: 0.0 })
                 }
             }
-            if shrub_exists(tx, tz, s.stages, s.paths, s.camps) {
+            if shrub_exists(tx, tz, s.stages, s.paths, s.camps, s.games) {
                 s.plants.push(Plant {
                     pos: shrub_point(tx, tz), model: if seed < 0.5 { 10u64 } else { 11u64 },
                     seed, yaw: seed * 6.2831853, width: 0.7 + seed * 0.65, height: 0.7 + seed * 0.7,

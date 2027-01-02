@@ -8,6 +8,7 @@ import { environmentRenderProbe } from "./environment-probe.mjs";
 import { postRenderProbe } from "./post-probe.mjs";
 import { groundRenderProbe } from "./ground-probe.mjs";
 import { festivalRenderProbe } from "./festival-probe.mjs";
+import { checkChess } from "./chess-browser.mjs";
 const baseURL = process.env.DOOF_URL || "http://localhost:4173";
 const album = await (await fetch(`${baseURL}/album.json`)).json();
 const mediaCount = album.songs.filter(song => song.file || song.video).length;
@@ -80,7 +81,7 @@ run: try {
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__media = []; window.__contexts = []; window.__frames = []; window.__lightSamples=[]; window.__renderTimes=[]; window.__renderPasses=[]; window.__actors=[];
-    window.__hostEvents = []; window.__gpuFrames = 0; window.__campProps = {};
+    window.__hostEvents = []; window.__gpuFrames = 0; window.__campProps = {}; window.__chessProps = {};
     document.addEventListener("input", e => {
       if(e.target.id !== "host-events") return;
       const m=JSON.parse(e.target.value);
@@ -146,7 +147,15 @@ run: try {
         if(source.includes("#define FESTIVAL_ACTOR 1")) window.__festivalActorProgram=p;
         else window.__festivalProgram=p;
         window.__festivalGeometry=geometry;
-        const model=this.getUniform(p,this.getUniformLocation(p,"u_model"));
+        // getUniform forces a GPU sync: read it only while capturing prop diagnostics.
+        const model=window.__recordChessProps || ![18,19,20].every(m=>__campProps[m]) ? this.getUniform(p,this.getUniformLocation(p,"u_model")) : -1;
+        if(model>=21 && window.__recordChessProps) {
+          const old=this.getParameter(this.ARRAY_BUFFER_BINDING);
+          this.bindBuffer(this.ARRAY_BUFFER,this.getVertexAttrib(4,this.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
+          const data=new Float32Array(args[4]*8);
+          this.getBufferSubData(this.ARRAY_BUFFER,0,data); this.bindBuffer(this.ARRAY_BUFFER,old);
+          __chessProps[model]=Array.from({length:args[4]},(_,i)=>Array.from(data.slice(i*8,i*8+8)));
+        }
         if(model>=18 && !__campProps[model]) {
           const old=this.getParameter(this.ARRAY_BUFFER_BINDING);
           this.bindBuffer(this.ARRAY_BUFFER,this.getVertexAttrib(4,this.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
@@ -188,7 +197,7 @@ run: try {
   }
   let image;
   await wait("world.dataset.environment === 'ready' && __worldUniform('u_environmentReady') === 1");
-  if (!process.env.DOOF_FOOD_ONLY) {
+  if (!process.env.DOOF_FOOD_ONLY && !process.env.DOOF_CHESS_ONLY) {
   console.log("initial", await evaluate("({title:document.title,canvas:[world.width,world.height],media:__media.length,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent)})"));
   const campsites = await evaluate(`(() => {
     const tents=__campProps[18]||[],cars=__campProps[19]||[],chairs=__campProps[20]||[];
@@ -531,7 +540,7 @@ run: try {
       for (const code of ["KeyW", "KeyS", "KeyD", "KeyA"]) await key(code, false);
     }
   };
-  for (let truck = 0; truck < 4; truck++) {
+  for (let truck = 0; !process.env.DOOF_CHESS_ONLY && truck < 4; truck++) {
     if (truck) {
       await escape();
       await wait("document.querySelector('#pause-menu').open");
@@ -596,7 +605,12 @@ run: try {
       }
     }
   }
-  console.log("Held food passed: all five purchases render in-hand, lose bites/sips, and disappear when finished.");
+  if (!process.env.DOOF_CHESS_ONLY) console.log("Held food passed: all five purchases render in-hand, lose bites/sips, and disappear when finished.");
+  if (!process.env.DOOF_FOOD_ONLY) await checkChess({ evaluate, wait, click, send, key, walkTo, escape, album });
+  if (process.env.DOOF_CHESS_ONLY) {
+    assert.deepEqual(logs.filter(m=>m.method==="Runtime.exceptionThrown" || m.params.type==="error"), []);
+    break run;
+  }
   await evaluate(`(() => {
     const gl=world.getContext("webgl2"), extension=gl.getExtension("WEBGL_lose_context");
     if(!extension) throw new Error("Context restoration test requires WEBGL_lose_context");

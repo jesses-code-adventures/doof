@@ -1,0 +1,136 @@
+namespace bush
+
+// FEN fixtures stay in tests; the live game starts from the standard position.
+pub fn chess_fixture(fen: str) -> ChessGame {
+    let p = ChessPosition { board: Vec.filled<i32>(64u64, 0i32), white: part(fen, " ", 1u64) == "w", castle: 0u32,
+        halfmove: std.num.parse_u64(part(fen, " ", 4u64)) ?? 0u64 }
+    let placement = part(fen, " ", 0u64)
+    let index = 0u64
+    for i in 0..placement.len() {
+        let c = placement[i..i + 1u64]
+        if c == "/" { continue }
+        if "12345678".contains(c) { index += std.num.parse_u64(c) ?? 0u64; continue }
+        if "PNBRQK".contains(c) { p.board[index] = (("PNBRQK".find(c) ?? 0u64) + 1u64).to_i32() }
+        else if "pnbrqk".contains(c) { p.board[index] = 0i32 - (("pnbrqk".find(c) ?? 0u64) + 1u64).to_i32() }
+        index += 1u64
+    }
+    assert index == 64u64
+    let castle = part(fen, " ", 2u64)
+    if castle.contains("K") { p.castle += 1u32 }
+    if castle.contains("Q") { p.castle += 2u32 }
+    if castle.contains("k") { p.castle += 4u32 }
+    if castle.contains("q") { p.castle += 8u32 }
+    let ep = part(fen, " ", 3u64)
+    if ep != "-" {
+        let file = "abcdefgh".find(ep[0u64..1u64]) ?? 0u64
+        let rank = std.num.parse_u64(ep[1u64..2u64]) ?? 1u64
+        p.en_passant = ((8u64 - rank) * 8u64 + file).to_i32()
+    }
+    let g = ChessGame { position: move p }
+    chess_refresh(mut g)
+    g
+}
+
+pub fn chess_perft(p: ChessPosition, depth: u64) -> u64 {
+    if depth == 0u64 { return 1u64 }
+    let count = 0u64
+    for m in chess_legal(p) { count += chess_perft(chess_after(p, m), depth - 1u64) }
+    count
+}
+
+pub fn chess_test_move(mut g: ChessGame, from: u64, to: u64, promotion: i32 = 0i32) {
+    assert chess_play(mut g, ChessMove { from, to, promotion })
+}
+
+test "Blood chess matches standard perft trees including castling pins checks en passant and promotion" {
+    assert chess_perft(ChessPosition {}, 1u64) == 20u64
+    assert chess_perft(ChessPosition {}, 2u64) == 400u64
+    assert chess_perft(ChessPosition {}, 3u64) == 8902u64
+    let kiwi = chess_fixture("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1")
+    assert chess_perft(kiwi.position, 1u64) == 48u64
+    assert chess_perft(kiwi.position, 2u64) == 2039u64
+    assert chess_perft(kiwi.position, 3u64) == 97862u64
+    let ep = chess_fixture("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")
+    assert chess_perft(ep.position, 3u64) == 2812u64
+    let promotion = chess_fixture("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1")
+    assert chess_perft(promotion.position, 3u64) == 9467u64
+    let pin = chess_fixture("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8")
+    assert chess_perft(pin.position, 3u64) == 62379u64
+}
+
+test "Blood chess rejects illegal input and handles both castles rook rights and en passant capture" {
+    let g = new_chess()
+    assert !chess_play(mut g, ChessMove { from: 52u64, to: 28u64 })
+    assert !chess_play(mut g, ChessMove { from: 52u64, to: 36u64, promotion: 6i32 })
+    assert !chess_select(mut g, 64u64) && g.moves.is_empty()
+    let castle = chess_fixture("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
+    chess_test_move(mut castle, 60u64, 62u64)
+    assert castle.position.board[61u64] == 4i32 && castle.position.board[63u64] == 0i32 && castle.position.castle == 12u32
+    chess_test_move(mut castle, 4u64, 2u64)
+    assert castle.position.board[3u64] == -4i32 && castle.position.board[0u64] == 0i32 && castle.position.castle == 0u32
+    let rights = chess_fixture("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
+    chess_test_move(mut rights, 56u64, 0u64)
+    assert rights.position.castle == 5u32
+    let ep = chess_fixture("7k/8/8/3pP3/8/8/8/7K w - d6 0 1")
+    chess_test_move(mut ep, 28u64, 19u64)
+    assert ep.position.board[27u64] == 0i32 && ep.position.board[19u64] == 1i32
+    assert ep.position.en_passant == -1i32 && ep.position.halfmove == 0u64
+    let pinned = chess_fixture("k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 1")
+    assert !chess_play(mut pinned, ChessMove { from: 28u64, to: 19u64 })
+}
+
+test "Blood chess offers all four promotions and rejects out of turn square clicks" {
+    for piece in [2i32, 3i32, 4i32, 5i32] {
+        let g = chess_fixture("7k/P7/8/8/8/8/8/7K w - - 0 1")
+        assert chess_select(mut g, 8u64) && chess_select(mut g, 0u64)
+        assert g.promotion is .Some(_) && g.position.board[8u64] == 1i32
+        assert !chess_select(mut g, 63u64)
+        assert chess_play(mut g, ChessMove { from: 8u64, to: 0u64, promotion: piece })
+        assert g.position.board[0u64] == piece && g.promotion is .None
+        assert !chess_select(mut g, 7u64)
+    }
+    let black = chess_fixture("7k/8/8/8/8/8/p7/7K b - - 0 1")
+    chess_test_move(mut black, 48u64, 56u64, 5i32)
+    assert black.position.board[56u64] == -5i32
+}
+
+test "Blood chess ends in mate stalemate repetition fifty moves or insufficient material" {
+    let g = new_chess()
+    chess_test_move(mut g, 53u64, 45u64)
+    chess_test_move(mut g, 12u64, 28u64)
+    chess_test_move(mut g, 54u64, 38u64)
+    chess_test_move(mut g, 3u64, 39u64)
+    assert g.result == .BlackWon && g.check
+    assert !chess_play(mut g, ChessMove { from: 52u64, to: 44u64 })
+    assert chess_fixture("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1").result == .Stalemate
+    assert chess_fixture("7k/8/8/8/8/8/R7/7K w - - 100 80").result == .FiftyMove
+    assert chess_fixture("7k/8/8/8/8/8/N7/7K w - - 0 1").result == .Insufficient
+    assert chess_fixture("7k/8/8/8/8/8/NN6/7K w - - 0 1").result == .Playing
+    let repeat = new_chess()
+    for _ in 0..2u64 {
+        chess_test_move(mut repeat, 62u64, 45u64); chess_test_move(mut repeat, 6u64, 21u64)
+        chess_test_move(mut repeat, 45u64, 62u64); chess_test_move(mut repeat, 21u64, 6u64)
+    }
+    assert repeat.result == .Repetition
+    let a = chess_fixture("7k/8/8/4p3/8/8/8/7K w - e6 0 1")
+    let b = chess_fixture("7k/8/8/4p3/8/8/8/7K w - - 0 1")
+    assert chess_same_key(chess_key(a.position, a.legal), chess_key(b.position, b.legal))
+}
+
+test "Blood opponent evaluates incrementally finds mate and leaves the board untouched until its reply" {
+    let g = new_chess()
+    assert !chess_think(mut g)
+    chess_test_move(mut g, 53u64, 45u64); chess_test_move(mut g, 12u64, 28u64); chess_test_move(mut g, 54u64, 38u64)
+    let key = chess_key(g.position, g.legal)
+    let choices = g.legal.len()
+    assert choices > 0u64
+    g.confirm_new = true
+    assert !chess_think(mut g) && g.ai_next == 0u64
+    g.confirm_new = false
+    for n in 0..choices {
+        assert !chess_think(mut g)
+        assert g.ai_next == n + 1u64 && chess_same_key(key, chess_key(g.position, g.legal))
+    }
+    assert chess_think(mut g) && g.result == .BlackWon
+    assert !chess_think(mut g)
+}

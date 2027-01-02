@@ -90,9 +90,23 @@ function play(rig) {
 }
 
 function lock(rig) {
+  if (rig.gameActive) return;
   if (!window.matchMedia("(pointer: fine)").matches) return;
   const canvas = rig.el.querySelector("#world");
   try { canvas?.requestPointerLock?.()?.catch?.(() => {}); } catch {}
+}
+
+function leaveGame(rig) {
+  rig.gameActive = false;
+  rig.ctx.push("game-leave");
+}
+
+function focusGame(rig) {
+  queueMicrotask(() => {
+    if (!rig.gameActive || rig.paused) return;
+    const game = rig.el.querySelector("#stage-game");
+    (game?.querySelector("#chess-promotion button") || game?.querySelector(".chess-square[tabindex='0']:not(:disabled)") || game?.querySelector("#chess-leave"))?.focus();
+  });
 }
 
 function fullscreen(rig, on) {
@@ -106,7 +120,7 @@ function fullscreen(rig, on) {
 
 const hook = {
   mounted(el, ctx) {
-    const rig = { el, ctx, tracks: [], videoEl: null, paused: true, started: false, audio: null, lastError: "", abort: new AbortController() };
+    const rig = { el, ctx, tracks: [], videoEl: null, paused: true, started: false, audio: null, lastError: "", abort: new AbortController(), gameActive: false };
     rigs.set(el, rig);
     if (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname === "::1") {
       ctx.push("localdev", "1");
@@ -135,7 +149,7 @@ const hook = {
       }
     }, { signal });
     document.addEventListener("mousemove", (ev) => {
-      if (document.pointerLockElement === canvas && !rig.paused)
+      if (document.pointerLockElement === canvas && !rig.paused && !rig.gameActive)
         ctx.push("look", JSON.stringify({ dx: ev.movementX, dy: ev.movementY }));
     }, { signal });
     canvas.addEventListener("pointerdown", (ev) => {
@@ -151,6 +165,23 @@ const hook = {
       if (ev.target.id === "pause-menu") { ev.preventDefault(); ctx.push("resume"); }
     }, { capture: true, signal });
     window.addEventListener("keydown", (ev) => {
+      if (rig.gameActive && !rig.paused) {
+        if (ev.key === "Escape" || ev.code === "Escape") {
+          ev.preventDefault(); ev.stopImmediatePropagation(); leaveGame(rig);
+        }
+        const square = ev.target.closest?.(".chess-square");
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -8, ArrowDown: 8 }[ev.key];
+        if (square && step) {
+          ev.preventDefault(); ev.stopImmediatePropagation();
+          const i = Number(square.dataset.index), next = i + step;
+          if (next >= 0 && next < 64 && (Math.abs(step) === 8 || Math.floor(i / 8) === Math.floor(next / 8))) {
+            const target = el.querySelector(`.chess-square[data-index="${next}"]`);
+            target?.focus();
+            ctx.push("game-focus", String(next));
+          }
+        }
+        return;
+      }
       if ((ev.code === "KeyF" || ev.key?.toLowerCase() === "f") && !rig.paused && rig.videoVisible) {
         // Fullscreen requires the native key gesture, not the queued WASM port.
         ev.preventDefault();
@@ -185,7 +216,15 @@ const hook = {
     const rig = rigs.get(el);
     if (!rig) return;
     const msg = JSON.parse(data);
-    if (msg.kind === "configure") {
+    if (msg.kind === "stage-game") {
+      rig.gameActive = msg.open === true;
+      if (!rig.gameActive) return;
+      // Mark active before releasing the mouse: this is sitting down, not pausing.
+      if (document.pointerLockElement === el.querySelector("#world")) document.exitPointerLock();
+      focusGame(rig);
+    } else if (msg.kind === "game-focus") {
+      focusGame(rig);
+    } else if (msg.kind === "configure") {
       rig.tracks = msg.stages.map((stage, i) => {
         const source = stage.video || stage.file;
         if (!source) return { ...stage, media: null };
@@ -213,6 +252,7 @@ const hook = {
       rig.paused = false;
       el.querySelector("#pause-menu")?.close();
       play(rig);
+      if (rig.gameActive) focusGame(rig);
       lock(rig);
     } else if (msg.kind === "video") {
       if (rig.videoEl) {
@@ -272,6 +312,7 @@ const hook = {
     const rig = rigs.get(el);
     if (!rig) return;
     rig.abort.abort();
+    rig.gameActive = false;
     if (document.fullscreenElement === rig.videoEl) document.exitFullscreen().catch(() => {});
     for (const t of rig.tracks) {
       if (t.media) { t.media.pause(); t.media.removeAttribute("src"); t.media.load(); }

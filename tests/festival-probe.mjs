@@ -44,7 +44,7 @@ export function festivalRenderProbe(metadata) {
     const draw=(model,mode=2,phase=0,clear=1,yaw=0)=>{
       const actor=model>=10 && model<18,p=programs[actor?1:0];
       gl.useProgram(p);
-      gl.uniform3f(gl.getUniformLocation(p,"u_eye"),0,actor?1.1:3,actor?3:model===2?10:16);
+      gl.uniform3f(gl.getUniformLocation(p,"u_eye"),0,model>21?.08:model===21?1.3:actor?1.1:3,model>21?.5:model===21?2.8:actor?3:model===2?10:16);
       gl.uniform2f(gl.getUniformLocation(p,"u_look"),0,0);
       gl.uniform2f(gl.getUniformLocation(p,"u_resolution"),128,128);
       gl.uniform2f(gl.getUniformLocation(p,"u_pixels"),128,128);

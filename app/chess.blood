@@ -1,0 +1,334 @@
+namespace bush
+
+// a8..h1; positive pieces are White: pawn, knight, bishop, rook, queen, king.
+pub const CHESS_INITIAL: [i32; 64] = [
+    -4i32,-2,-3,-5,-6,-3,-2,-4, -1,-1,-1,-1,-1,-1,-1,-1,
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+    1,1,1,1,1,1,1,1, 4,2,3,5,6,3,2,4,
+]
+
+pub fn chess_start_board() -> Vec<i32> {
+    let board: Vec<i32> = []
+    for piece in CHESS_INITIAL { board.push(piece) }
+    board
+}
+
+@derive(web.Wire)
+pub struct ChessPosition {
+    pub board: Vec<i32> = chess_start_board()
+    pub white: bool = true
+    pub castle: u32 = 15u32
+    pub en_passant: i32 = -1i32
+    pub halfmove: u64 = 0u64
+}
+
+@derive(Copy, Eq, web.Wire)
+pub struct ChessMove { pub from: u64, pub to: u64, pub promotion: i32 = 0i32 }
+
+@derive(web.Wire)
+pub struct ChessKey { pub board: Vec<i32>, pub white: bool, pub castle: u32, pub en_passant: i32 }
+
+@derive(Copy, Eq, web.Wire)
+pub enum ChessResult { Playing, WhiteWon, BlackWon, Stalemate, Repetition, Insufficient, FiftyMove }
+
+@derive(web.Wire)
+pub struct ChessGame {
+    pub position: ChessPosition = ChessPosition {}
+    pub legal: Vec<ChessMove> = []
+    pub history: Vec<ChessKey> = []
+    pub moves: Vec<str> = []
+    pub selected: Option<u64> = .None
+    pub promotion: Option<ChessMove> = .None
+    pub last: Option<ChessMove> = .None
+    pub result: ChessResult = .Playing
+    pub check: bool = false
+    pub focus: u64 = 52u64
+    pub confirm_new: bool = false
+    pub ai_next: u64 = 0u64
+    pub ai_best: Option<ChessMove> = .None
+    pub ai_score: i32 = -1000000i32
+}
+
+pub fn chess_abs(n: i32) -> i32 { if n < 0i32 { 0i32 - n } else { n } }
+pub fn chess_sign(n: i32) -> i32 { if n < 0i32 { -1i32 } else if n > 0i32 { 1i32 } else { 0i32 } }
+pub fn chess_square_name(i: u64) -> str { "${"abcdefgh"[i % 8u64..i % 8u64 + 1u64]}${8u64 - i / 8u64}" }
+
+pub fn chess_attacked(p: ChessPosition, square: u64, white: bool) -> bool {
+    let tx = (square % 8u64).to_i32(); let ty = (square / 8u64).to_i32()
+    for i in 0..64u64 {
+        let piece = p.board[i]
+        if piece == 0i32 || (piece > 0i32) != white { continue }
+        let kind = chess_abs(piece)
+        let x = (i % 8u64).to_i32(); let y = (i / 8u64).to_i32()
+        let dx = tx - x; let dy = ty - y
+        let ax = chess_abs(dx); let ay = chess_abs(dy)
+        if kind == 1i32 {
+            if ax == 1i32 && dy == (if white { -1i32 } else { 1i32 }) { return true }
+        } else if kind == 2i32 {
+            if ax * ay == 2i32 { return true }
+        } else if kind == 6i32 {
+            if ax <= 1i32 && ay <= 1i32 && ax + ay > 0i32 { return true }
+        } else {
+            let diagonal = ax == ay && ax > 0i32
+            let straight = (dx == 0i32 || dy == 0i32) && ax + ay > 0i32
+            if !((kind == 3i32 || kind == 5i32) && diagonal || (kind == 4i32 || kind == 5i32) && straight) { continue }
+            let cx = x + chess_sign(dx); let cy = y + chess_sign(dy)
+            let blocked = false
+            while cx != tx || cy != ty {
+                if p.board[(cy * 8i32 + cx).to_u64()] != 0i32 { blocked = true; break }
+                cx += chess_sign(dx); cy += chess_sign(dy)
+            }
+            if !blocked { return true }
+        }
+    }
+    false
+}
+
+pub fn chess_in_check(p: ChessPosition, white: bool) -> bool {
+    for i in 0..64u64 {
+        if p.board[i] == (if white { 6i32 } else { -6i32 }) { return chess_attacked(p, i, !white) }
+    }
+    true
+}
+
+pub fn chess_add(mut moves: Vec<ChessMove>, from: u64, to: u64, pawn: bool) {
+    if pawn && (to < 8u64 || to >= 56u64) {
+        for promotion in [5i32, 4i32, 3i32, 2i32] { moves.push(ChessMove { from, to, promotion }) }
+    } else { moves.push(ChessMove { from, to }) }
+}
+
+pub fn chess_pseudo(p: ChessPosition) -> Vec<ChessMove> {
+    let moves: Vec<ChessMove> = []
+    let side = if p.white { 1i32 } else { -1i32 }
+    let xs: [i32; 8] = [-1i32,1,-1,1,-1,1,0,0]
+    let ys: [i32; 8] = [-1i32,-1,1,1,0,0,-1,1]
+    let nx: [i32; 8] = [-2i32,-2,-1,-1,1,1,2,2]
+    let ny: [i32; 8] = [-1i32,1,-2,2,-2,2,-1,1]
+    for from in 0..64u64 {
+        let piece = p.board[from]
+        if piece * side <= 0i32 { continue }
+        let kind = chess_abs(piece)
+        let x = (from % 8u64).to_i32(); let y = (from / 8u64).to_i32()
+        if kind == 1i32 {
+            let row = y - side
+            if row < 0i32 || row > 7i32 { continue }
+            let to = (row * 8i32 + x).to_u64()
+            if p.board[to] == 0i32 {
+                chess_add(mut moves, from, to, true)
+                if y == (if p.white { 6i32 } else { 1i32 }) {
+                    let two = ((row - side) * 8i32 + x).to_u64()
+                    if p.board[two] == 0i32 { chess_add(mut moves, from, two, true) }
+                }
+            }
+            for dx in [-1i32, 1i32] {
+                if x + dx < 0i32 || x + dx > 7i32 { continue }
+                let target = (row * 8i32 + x + dx).to_u64()
+                let victim = p.board[target]
+                let ep = target.to_i32() == p.en_passant && victim == 0i32 && p.board[(target.to_i32() + side * 8i32).to_u64()] == 0i32 - side
+                if victim * side < 0i32 && chess_abs(victim) != 6i32 || ep { chess_add(mut moves, from, target, true) }
+            }
+            continue
+        }
+        for d in 0..8u64 {
+            if kind == 3i32 && d >= 4u64 || kind == 4i32 && d < 4u64 { continue }
+            let dx = if kind == 2i32 { nx[d] } else { xs[d] }
+            let dy = if kind == 2i32 { ny[d] } else { ys[d] }
+            let cx = x + dx; let cy = y + dy
+            while cx >= 0i32 && cx < 8i32 && cy >= 0i32 && cy < 8i32 {
+                let to = (cy * 8i32 + cx).to_u64()
+                let victim = p.board[to]
+                if victim * side > 0i32 || chess_abs(victim) == 6i32 { break }
+                chess_add(mut moves, from, to, false)
+                if victim != 0i32 || kind == 2i32 || kind == 6i32 { break }
+                cx += dx; cy += dy
+            }
+        }
+        if kind == 6i32 && from == (if p.white { 60u64 } else { 4u64 }) && !chess_in_check(p, p.white) {
+            let king_bit = if p.white { 1u32 } else { 4u32 }
+            let queen_bit = king_bit * 2u32
+            if p.castle & king_bit != 0u32 && p.board[from + 3u64] == side * 4i32 &&
+                p.board[from + 1u64] == 0i32 && p.board[from + 2u64] == 0i32 &&
+                !chess_attacked(p, from + 1u64, !p.white) && !chess_attacked(p, from + 2u64, !p.white) {
+                moves.push(ChessMove { from, to: from + 2u64 })
+            }
+            if p.castle & queen_bit != 0u32 && p.board[from - 4u64] == side * 4i32 &&
+                p.board[from - 1u64] == 0i32 && p.board[from - 2u64] == 0i32 && p.board[from - 3u64] == 0i32 &&
+                !chess_attacked(p, from - 1u64, !p.white) && !chess_attacked(p, from - 2u64, !p.white) {
+                moves.push(ChessMove { from, to: from - 2u64 })
+            }
+        }
+    }
+    moves
+}
+
+// Only legal/generated moves reach this function; public UI entry points use the cached legal list.
+pub fn chess_after(p: ChessPosition, m: ChessMove) -> ChessPosition {
+    let q = p.clone()
+    let piece = p.board[m.from]; let kind = chess_abs(piece)
+    let side = if p.white { 1i32 } else { -1i32 }
+    q.halfmove = if kind == 1i32 || p.board[m.to] != 0i32 { 0u64 } else { p.halfmove + 1u64 }
+    q.board[m.from] = 0i32
+    q.board[m.to] = if m.promotion > 0i32 { side * m.promotion } else { piece }
+    if kind == 1i32 && m.to.to_i32() == p.en_passant && p.board[m.to] == 0i32 && m.from % 8u64 != m.to % 8u64 {
+        q.board[(m.to.to_i32() + side * 8i32).to_u64()] = 0i32
+    }
+    if kind == 6i32 {
+        q.castle = q.castle & (if p.white { 12u32 } else { 3u32 })
+        if m.to == m.from + 2u64 {
+            q.board[m.from + 3u64] = 0i32; q.board[m.from + 1u64] = side * 4i32
+        } else if m.from == m.to + 2u64 {
+            q.board[m.from - 4u64] = 0i32; q.board[m.from - 1u64] = side * 4i32
+        }
+    }
+    for corner in [0u64, 7u64, 56u64, 63u64] {
+        let mask = if corner == 0u64 { 8u32 } else if corner == 7u64 { 4u32 } else if corner == 56u64 { 2u32 } else { 1u32 }
+        if m.from == corner || m.to == corner { q.castle = q.castle & (15u32 ^ mask) }
+    }
+    q.en_passant = if kind == 1i32 && chess_abs(m.from.to_i32() - m.to.to_i32()) == 16i32 { ((m.from + m.to) / 2u64).to_i32() } else { -1i32 }
+    q.white = !p.white
+    q
+}
+
+pub fn chess_legal(p: ChessPosition) -> Vec<ChessMove> {
+    let moves: Vec<ChessMove> = []
+    for m in chess_pseudo(p) { if !chess_in_check(chess_after(p, m), p.white) { moves.push(m) } }
+    moves
+}
+
+pub fn chess_key(p: ChessPosition, legal: [ChessMove]) -> ChessKey {
+    let ep = -1i32
+    for m in legal {
+        if m.to.to_i32() == p.en_passant && chess_abs(p.board[m.from]) == 1i32 && m.from % 8u64 != m.to % 8u64 { ep = p.en_passant }
+    }
+    ChessKey { board: p.board.clone(), white: p.white, castle: p.castle, en_passant: ep }
+}
+
+pub fn chess_same_key(a: ChessKey, b: ChessKey) -> bool {
+    if a.white != b.white || a.castle != b.castle || a.en_passant != b.en_passant { return false }
+    for i in 0..64u64 { if a.board[i] != b.board[i] { return false } }
+    true
+}
+
+pub fn chess_insufficient(p: ChessPosition) -> bool {
+    let minors = 0u64; let knights = 0u64; let bishop_color = -1i32; let same = true
+    for i in 0..64u64 {
+        let piece = chess_abs(p.board[i])
+        if piece == 0i32 || piece == 6i32 { continue }
+        if piece == 1i32 || piece == 4i32 || piece == 5i32 { return false }
+        minors += 1u64
+        if piece == 2i32 { knights += 1u64 }
+        else {
+            let color = ((i / 8u64 + i % 8u64) % 2u64).to_i32()
+            if bishop_color >= 0i32 && color != bishop_color { same = false }
+            bishop_color = color
+        }
+    }
+    minors <= 1u64 || knights == 0u64 && same
+}
+
+pub fn chess_refresh(mut g: ChessGame) {
+    g.legal = chess_legal(g.position)
+    g.check = chess_in_check(g.position, g.position.white)
+    g.result = .Playing
+    if g.legal.is_empty() { g.result = if !g.check { .Stalemate } else if g.position.white { .BlackWon } else { .WhiteWon }; return }
+    if chess_insufficient(g.position) { g.result = .Insufficient; return }
+    if g.position.halfmove >= 100u64 { g.result = .FiftyMove; return }
+    let key = chess_key(g.position, g.legal)
+    let repeats = 1u64
+    for previous in g.history { if chess_same_key(key, previous) { repeats += 1u64 } }
+    if repeats >= 3u64 { g.result = .Repetition }
+}
+
+pub fn new_chess() -> ChessGame {
+    let g = ChessGame {}
+    chess_refresh(mut g)
+    g
+}
+
+pub fn chess_play(mut g: ChessGame, m: ChessMove) -> bool {
+    if g.result != .Playing { return false }
+    let allowed = for legal in g.legal { if legal == m { break true } } else { false }
+    if !allowed { return false }
+    let piece = chess_abs(g.position.board[m.from])
+    let capture = g.position.board[m.to] != 0i32 || piece == 1i32 && m.from % 8u64 != m.to % 8u64
+    g.history.push(chess_key(g.position, g.legal))
+    g.position = chess_after(g.position, m)
+    g.last = .Some(m); g.selected = .None; g.promotion = .None
+    g.ai_next = 0u64; g.ai_best = .None; g.ai_score = -1000000i32
+    chess_refresh(mut g)
+    let prefix = if piece == 1i32 { "" } else { ["", "", "N", "B", "R", "Q", "K"][piece.to_u64()] }
+    let label = if piece == 6i32 && m.to == m.from + 2u64 { "O-O" }
+        else if piece == 6i32 && m.from == m.to + 2u64 { "O-O-O" }
+        else { "$prefix${chess_square_name(m.from)}${if capture { "×" } else { "–" }}${chess_square_name(m.to)}" }
+    let promotion = if m.promotion > 0i32 { "=${["", "", "N", "B", "R", "Q"][m.promotion.to_u64()]}" } else { "" }
+    let suffix = if g.result == .WhiteWon || g.result == .BlackWon { "#" } else if g.check { "+" } else { "" }
+    g.moves.push("$label$promotion$suffix")
+    true
+}
+
+pub fn chess_select(mut g: ChessGame, square: u64) -> bool {
+    if square >= 64u64 || !g.position.white || g.result != .Playing || g.promotion is .Some(_) || g.confirm_new { return false }
+    g.focus = square
+    if g.selected is .Some(from) {
+        for m in g.legal {
+            if m.from == from && m.to == square {
+                if m.promotion > 0i32 { g.promotion = .Some(ChessMove { from, to: square }); return true }
+                return chess_play(mut g, m)
+            }
+        }
+    }
+    g.selected = if g.position.board[square] > 0i32 && g.selected != .Some(square) { .Some(square) } else { .None }
+    true
+}
+
+pub fn chess_evaluation(p: ChessPosition) -> i32 {
+    let score = 0i32
+    let values: [i32; 7] = [0i32,100,320,335,500,900,0]
+    for i in 0..64u64 {
+        let piece = p.board[i]; let kind = chess_abs(piece)
+        if kind == 0i32 { continue }
+        let x = (i % 8u64).to_i32(); let y = (i / 8u64).to_i32()
+        let center = 14i32 - chess_abs(x * 2i32 - 7i32) - chess_abs(y * 2i32 - 7i32)
+        let advance = if piece > 0i32 { 7i32 - y } else { y }
+        let bonus = if kind == 1i32 { advance * 7i32 + center } else if kind == 2i32 || kind == 3i32 { center * 5i32 } else { 0i32 }
+        score += (values[kind.to_u64()] + bonus) * (if piece < 0i32 { 1i32 } else { -1i32 })
+    }
+    score
+}
+
+// shortcut: two-ply club-beginner opponent; evaluate one candidate per frame, not a blocking full search.
+pub fn chess_think(mut g: ChessGame) -> bool {
+    if g.position.white || g.result != .Playing || g.confirm_new { return false }
+    if g.ai_next < g.legal.len() {
+        let m = g.legal[g.ai_next]
+        let after = chess_after(g.position, m)
+        let replies = chess_legal(after)
+        let score = 1000000i32
+        if replies.is_empty() { score = if chess_in_check(after, true) { 100000i32 } else { 0i32 } }
+        else {
+            for reply in replies {
+                let leaf = chess_after(after, reply)
+                let value = if chess_insufficient(leaf) || leaf.halfmove >= 100u64 { 0i32 } else { chess_evaluation(leaf) }
+                score = std.num.min(score, value)
+            }
+        }
+        if score > g.ai_score { g.ai_best = .Some(m); g.ai_score = score }
+        g.ai_next += 1u64
+        return false
+    }
+    if g.ai_best is .Some(m) { return chess_play(mut g, m) }
+    false
+}
+
+pub fn chess_status(g: ChessGame) -> str {
+    match g.result {
+        .WhiteWon => "Checkmate — you win!",
+        .BlackWon => "Checkmate — your opponent wins.",
+        .Stalemate => "Draw by stalemate.",
+        .Repetition => "Draw by repetition.",
+        .Insufficient => "Draw — insufficient material.",
+        .FiftyMove => "Draw by the fifty-move rule.",
+        .Playing => "${if g.position.white { "Your turn · White" } else { "Opponent thinking…" }}${if g.check { " · Check" } else { "" }}",
+    }
+}

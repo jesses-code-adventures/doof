@@ -1,0 +1,105 @@
+namespace bush
+
+@derive(Copy, Eq, web.Wire)
+pub enum StageGameKind { Chess }
+
+// Each registered kind gets one placement attempt across the whole doof, not one per stage.
+pub const STAGE_GAME_KINDS: [StageGameKind; 1] = [.Chess]
+
+@derive(Copy, web.Wire)
+pub struct StageGame { pub kind: StageGameKind, pub stage: u64, pub pos: Point, pub yaw: f32, pub approach: Point }
+
+pub fn game_point(game: StageGame, x: f32, z: f32) -> Point {
+    Point { x: game.pos.x + std.f32.cos(game.yaw) * x - std.f32.sin(game.yaw) * z,
+            z: game.pos.z + std.f32.sin(game.yaw) * x + std.f32.cos(game.yaw) * z }
+}
+
+pub fn stage_game_layout(stages: [Stage], paths: [Trail], crowds: [CrowdLayout], trucks: [Truck], camps: [Campsite], roamers: [Roamer]) -> Vec<StageGame> {
+    let out: Vec<StageGame> = []
+    if stages.is_empty() { return out }
+    for kind in STAGE_GAME_KINDS {
+        let first = std.num.min((hash(stages.len().to_f32(), 1621.0) * stages.len().to_f32()).to_u64(), stages.len() - 1u64)
+        let placed = for offset in 0..stages.len() {
+            let i = (first + offset) % stages.len()
+            for side in [1.0f32, -1.0] {
+                let pos = crowd_world(stages[i], Point { x: side * 11.5, z: 9.0 })
+                let game = StageGame { kind, stage: i, pos, yaw: stages[i].yaw, approach: crowd_world(stages[i], Point { x: 0.0, z: 18.0 }) }
+                let clear = true
+                for path in paths { if trail_distance(pos, path) < 5.0 { clear = false } }
+                for truck in trucks { if distance(pos, truck.pos) < 7.0 { clear = false } }
+                if camp_clearing(pos, camps) { clear = false }
+                for other in out { if distance(pos, other.pos) < 5.0 { clear = false } }
+                for person in 0..CROWD_SIZE {
+                    if crowd_present(crowds[i], person) && distance(pos, crowd_world(stages[i], crowd_position(i, person))) < 3.0 { clear = false }
+                }
+                for roamer in roamers {
+                    for j in 1u64..roamer.route.len() {
+                        let a = roamer.route[j - 1u64]; let b = roamer.route[j]
+                        if distance(a, b) > 0.001 && segment_distance(pos, a, b) < 2.4 { clear = false }
+                    }
+                }
+                if !clear { continue }
+                out.push(game)
+                break true
+            } else { continue }
+            break true
+        } else { false }
+        if !placed { continue }
+    }
+    out
+}
+
+pub fn game_clearing(p: Point, games: [StageGame]) -> bool {
+    for game in games {
+        let rear = game_rear(game)
+        if distance(p, game.pos) < 5.0 || segment_distance(p, game.approach, rear) < 2.7 || segment_distance(p, rear, game.pos) < 2.7 { return true }
+    }
+    false
+}
+
+pub fn game_rear(game: StageGame) -> Point {
+    let q = local(game.approach, Stage { center: game.pos, yaw: game.yaw, scale: 1.0, parent: game.stage })
+    game_point(game, 0.0, q.z)
+}
+
+pub fn game_walkable(p: Point, games: [StageGame]) -> bool {
+    for game in games {
+        let q = local(p, Stage { center: game.pos, yaw: game.yaw, scale: 1.0, parent: game.stage })
+        if std.f32.abs(q.x) < 0.85 && std.f32.abs(q.z) < 0.85 { return false }
+    }
+    true
+}
+
+pub fn nearby_game(s: State) -> Option<u64> {
+    if !s.environment_ready { return .None }
+    for i in 0..s.games.len() {
+        if distance(s.pos, game_point(s.games[i], 0.0, 1.35)) < 3.0 { return .Some(i) }
+    }
+    .None
+}
+
+pub fn eye_height(s: State) -> f32 { if s.playing_game is .Some(_) { 1.18 } else { EYE_HEIGHT + s.jump_height } }
+
+pub fn sit_at_game(mut s: State) -> bool {
+    if !s.entered || s.paused || s.fullscreen || s.playing_game is .Some(_) { return false }
+    let .Some(i) = nearby_game(s) else { return false }
+    s.game_return = s.pos
+    s.playing_game = .Some(i)
+    s.locked = false
+    s.pos = game_point(s.games[i], 0.0, 1.35)
+    s.yaw = s.games[i].yaw; s.pitch = 0.43
+    s.jump_height = 0.0; s.jump_velocity = 0.0
+    clear_input(mut s)
+    update_hud(mut s)
+    true
+}
+
+pub fn leave_game(mut s: State, mut cmds: web.Cmds<Msg>) {
+    if s.playing_game is .None { return }
+    s.playing_game = .None
+    s.pos = s.game_return; s.pitch = 0.05
+    clear_input(mut s)
+    port(mut cmds, r#"{"kind":"stage-game","open":false}"#)
+    port(mut cmds, r#"{"kind":"focus"}"#)
+    update_hud(mut s)
+}

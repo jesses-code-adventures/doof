@@ -212,6 +212,27 @@ Tents and cars are solid scenery, not enterable interiors; chairs and moving
 NPCs remain nonblocking. Camp props render within 110 m and appear once the
 environment assets have loaded, without invisible colliders during loading.
 
+## Stage games
+
+Small games have one registered placement each across the whole doof, **not
+one per stage**. The first is **chess**: a regular waits at a table beside one
+stage, with an empty chair opposite. That stage is marked **Chess** in the
+pause menu’s stage directory. Walk up and press **E**, or tap **Sit down & play
+chess**. The camera sits at the table while the stage’s song keeps playing.
+
+You play White. Select a piece, then a highlighted destination; mouse, touch
+and keyboard work. Castling, en passant, all four promotions, checkmate,
+stalemate, repetition, insufficient material and the fifty-move rule are
+handled by the Blood rules engine. There is no clock. **Esc / Stand up** leaves
+the table without pausing; return to continue the same match. **New game**
+asks before discarding an unfinished match. Pause/settings still pauses both.
+
+Rules, state, opponent and board UI are all Blood/WASM, with no JavaScript
+chess library, worker or service. The simple two-ply opponent considers one
+candidate per animation frame so it doesn’t block the scene. Matches live
+for the current page visit only; reload starts fresh. This is a casual local
+opponent, not multiplayer or tournament-strength chess.
+
 ## How the mix works
 
 Tracks loop independently and continuously while exploring. Walking away never restarts a song.
@@ -264,12 +285,13 @@ the live song/section palette; projected video remains untinted.
 - `app/lighting.blood`: timeline section selection, media-clock beat patterns and palette generation.
 - `app/crowd.blood`: crowd types, deterministic stagefront placement, path clearance and crowd collision.
 - `app/campsites.blood`: varied camp layouts, vegetation clearings, prop collision and reserved-chair visit routes; `app/roamers.blood` supplies the shared round-trip motion.
+- `app/stage_games.blood`: one-per-kind placement, clear approaches, seating and return to walking. `app/chess.blood` owns rules, match state and incremental opponent; `app/chess_view.blood` draws the board and controls.
 - `app/app.blood`, `view.blood`, `exports.blood`: Blood state, movement, settings, blood-web views and WASM exports.
 - `app/art.blood`: procedural fallback, shared live lighting and blood-web GPU commands; `app/festival_art.blood` instances Blender stage, character and campsite meshes.
 - `app/people_art.blood`: bounded, instanced people rendering, cached animated skeletons, and shared scene depth.
 - `app/trucks.blood`, `app/food_view.blood`: free purchases, bite/sip state, and the held-item view.
 - `site/main.blood`: Blood static site build with blood-web's `web.build.Site`.
-- `public/platform.js`, `public/bridge.js`, `app/bridge.blood`: browser/media bridge over blood-web v4's capability and typed event lanes: pointer lock, resize, animation frames, streaming media, Web Audio nodes, and spectrum measurement. No world or mix-curve logic in JavaScript.
+- `public/platform.js`, `public/bridge.js`, `app/bridge.blood`: browser/media bridge over blood-web v4's capability and typed event lanes: pointer lock, DOM focus, resize, animation frames, streaming media, Web Audio nodes, and spectrum measurement. No world, game-rule or mix-curve logic in JavaScript.
 - `public/runtime/`: blood-web v4 boot/lazy runtimes from `7455e0ebf55a8fe4691380ed100dc1eef2054687`, with SVG element creation preserved. The application's GPU adapter retains video-frame uploads, texture-binding restoration, and shared scene/actor depth. Build provenance and MIT license alongside.
 - `scripts/serve.py`: local preview with bounded HTTP byte ranges so audio streams cannot occupy all connections and starve video.
 

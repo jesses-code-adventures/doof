@@ -20,7 +20,10 @@ export function registerPlatform(hook) {
     const msg = JSON.parse(data);
     if (msg.kind === "mount") return;
     if (msg.kind === "raf") return bridge.raf();
-    if (msg.kind === "focus") return el.querySelector("#world").focus({ preventScroll: true });
+    if (msg.kind === "focus") {
+      const game = el.querySelector("#stage-game:not([hidden])");
+      return (game?.querySelector(".chess-square[tabindex='0']:not(:disabled)") || game?.querySelector("#chess-leave") || el.querySelector("#world")).focus({ preventScroll: true });
+    }
     if (msg.kind === "volume") {
       try { localStorage.setItem("bush-volume", String(msg.value)); } catch {}
       return;
@@ -85,7 +88,7 @@ export function mountPlatform(el, hook) {
       if (ev.isComposing || ev.keyCode === 229) return;
       // The platform owns Escape synchronously, including native fullscreen exit.
       if (ev.key === "Escape" || ev.code === "Escape") return;
-      if (ev.target.closest?.("input, button, summary")) return;
+      if (ev.target.closest?.("input, button, summary, #stage-game")) return;
       notify(3, req, `${ev.key}\t${ev.code}\t0\t${ev.repeat ? 1 : 0}\t0`);
     }, { signal });
   }

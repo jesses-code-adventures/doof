@@ -36,7 +36,7 @@ const canvas = Object.assign(new EventTarget(), {
 });
 const el = new EventTarget();
 el.id = "platform";
-el.querySelector = selector => selector === "#host-events" ? input : canvas;
+el.querySelector = selector => selector === "#host-events" ? input : selector === "#world" ? canvas : null;
 const ports = [];
 let context, destroyed = false;
 registerPlatform({

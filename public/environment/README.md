@@ -56,8 +56,9 @@ blades, so closed-volume normal checks are not meaningful for that foliage.
 `Doof festival kit` collection and saves `art/festival.blend`. It creates three
 stage styles, a video surface, reactive halo, ribbed paper lantern, four food
 vans with their existing menus, eight audience outfits, a dome tent, a camper
-wagon and a folding chair. The saved scene has stage, truck, audience,
-lantern, lighting and camping inspection cameras. All geometry,
+wagon, a folding chair, a chess table and six chess-piece silhouettes. The
+saved scene has stage, truck, audience, lantern, lighting, camping and chess
+inspection cameras. All geometry,
 lettering and materials are generated locally; no third-party art or music is
 embedded. The script and editable Blender scene are both retained.
 
@@ -72,7 +73,7 @@ vegetation. Instead of UVs, floats 6–7 store bone and material IDs. Colour
 stores linear base RGB. Static parts have bone 0; character parts use bones
 1–12, reconstructed from the existing eleven animated audience joints
 (torso, head, thighs, shins, upper arms, forearms and feet). Normals follow
-the same deformation. `festival.json` names the 21 models, and generated
+the same deformation. `festival.json` names the 28 models, and generated
 `app/festival_assets.blood` stores their index ranges.
 
 Browser buffer 101 holds this export, separate from vegetation buffer 100.
@@ -81,12 +82,12 @@ colour/depth target. Music still drives the live lights, mist and halo;
 video remains a live texture, not a baked image. Spinner props retain their
 existing procedural animation. Character colours/patterns and skin tones
 remain seed-driven. Failed loading retains the existing procedural bodies and
-stage props; camp props, chair visitors and their colliders wait for the
+stage props; camp/game props, chair visitors and their colliders wait for the
 environment assets rather than leaving invisible obstacles or floating people.
 The loader publishes readiness only after both mesh containers and all
 textures are uploaded, and restores them after context loss.
 
-The kit adds approximately 6.0 MB of uncompressed geometry before HTTP
+The kit adds approximately 6.24 MB of uncompressed geometry before HTTP
 compression. These are stylized, segmented character meshes, not a
 high-resolution blended-skin rig; animation behaviour and interactions stay
 unchanged. Lighting is live shader illumination, not a baked movie.
@@ -106,6 +107,15 @@ and the procedural actor fallback. Camps reuse the existing route/wait cycle
 and reserve individual chairs, not a separate teleporting crowd.
 Only the nearest camp lantern supplies an additional live light pool; distant
 lanterns remain emissive. This avoids an unbounded mobile light list.
+
+Model 21 is the chess table, with a 0.80 m board surface. Models 22–27 are
+pawn, knight, bishop, rook, queen and king. Material 24 selects light/dark
+wood from the instance data. Blood instances every piece from the actual
+match position, including captures, castling, en passant and promotions.
+The table reuses chair model 20 and seated actor mode 4. The player’s seated
+eye height is 1.18 m. Seven new models add about 0.23 MB; the export has
+99,143 vertices. The table is solid, chairs remain nonblocking, and a
+vegetation-free approach goes around the back of the audience.
 
 Static shading and materials are baked; cloud movement and music-reactive
 lights remain live. Failed downloads retain the procedural fallback and report

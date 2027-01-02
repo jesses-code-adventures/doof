@@ -46,12 +46,35 @@ pub fn festival_instances(s: State, model: u64, visible: Vec<u64>, actors: Vec<A
             if std.num.min(7u64, std.f32.floor(actor.seed * 8.0).to_u64()) != model - 10u64 { continue }
             festival_instance(mut bytes, actor.pos, actor.yaw, actor.scale, [actor.seed, actor.mode, actor.phase, actor.role.to_f32()])
         }
-    } else {
+    } else if model <= 20u64 {
         for camp in s.camps {
             let props = if model == 18u64 { camp.tents } else if model == 19u64 { camp.cars } else { camp.chairs }
             for prop in props {
                 if distance(prop.pos, s.pos) > 110.0 { continue }
                 festival_instance(mut bytes, prop.pos, prop.yaw, 1.0, [0.0, -1.0, prop.seed, 0.0])
+            }
+        }
+        if model == 20u64 {
+            for game in s.games {
+                if distance(game.pos, s.pos) > 65.0 { continue }
+                for side in [-1.0f32, 1.0] {
+                    festival_instance(mut bytes, game_point(game, 0.0, side * 1.35), game.yaw + (if side < 0.0 { std.f32.PI } else { 0.0 }), 1.0, [0.0, -1.0, 0.69, 0.0])
+                }
+            }
+        }
+    } else {
+        for game in s.games {
+            if distance(game.pos, s.pos) > 65.0 { continue }
+            if model == 21u64 {
+                festival_instance(mut bytes, game.pos, game.yaw, 1.0, [0.0, -1.0, game.stage.to_f32(), 0.0])
+            } else {
+                for square in 0..64u64 {
+                    let piece = s.chess.position.board[square]
+                    if chess_abs(piece).to_u64() != model - 21u64 { continue }
+                    let black = piece < 0i32
+                    let pos = game_point(game, ((square % 8u64).to_f32() - 3.5) * 0.10, ((square / 8u64).to_f32() - 3.5) * 0.10)
+                    festival_instance(mut bytes, pos, game.yaw + (if black { std.f32.PI } else { 0.0 }), 1.0, [0.80, -1.0, if black { 1.0 } else { 0.0 }, 0.0])
+                }
             }
         }
     }
@@ -180,6 +203,7 @@ void main() {
     if(mat==5.) base=canvasColor(v_world,cell.z);
     if(mat==21. || mat==23.) base*=mix(vec3(.55),palette(v_data.z*11.),.8);
     if(mat==22.) base=mix(base,palette(v_data.z*9.),.65);
+    if(mat==24.) base=mix(vec3(.82,.72,.51),vec3(.055,.075,.09),v_data.z);
 #endif
     vec3 col=base*surfaceLight(v_world,n,cell);
     bool video=mat==10.;

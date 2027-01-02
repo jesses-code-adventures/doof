@@ -20,7 +20,14 @@
     "Cape",
     "Dome tent",
     "Camper wagon",
-    "Camping chair"
+    "Camping chair",
+    "Chess table",
+    "Chess pawn",
+    "Chess knight",
+    "Chess bishop",
+    "Chess rook",
+    "Chess queen",
+    "Chess king"
   ],
   "ranges": [
     [
@@ -106,6 +113,34 @@
     [
       360012,
       1770
+    ],
+    [
+      361782,
+      3480
+    ],
+    [
+      365262,
+      408
+    ],
+    [
+      365670,
+      348
+    ],
+    [
+      366018,
+      552
+    ],
+    [
+      366570,
+      1692
+    ],
+    [
+      368262,
+      1404
+    ],
+    [
+      369666,
+      1188
     ]
   ]
 }

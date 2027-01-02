@@ -59,9 +59,9 @@ for (const name of ["canopy", "canopy-normal"]) {
 const festival = decodeMesh(await readFile("public/environment/festival.bin"));
 const kit = JSON.parse(await readFile("public/environment/festival.json", "utf8"));
 const kitConstants = await readFile("app/festival_assets.blood", "utf8");
-assert.equal(kit.names.length, 21);
-assert.equal(kit.ranges.length, 21);
-assert.match(kitConstants,/FESTIVAL_MODELS: u64 = 21u64/);
+assert.equal(kit.names.length, 28);
+assert.equal(kit.ranges.length, 28);
+assert.match(kitConstants,/FESTIVAL_MODELS: u64 = 28u64/);
 for (const [name, component] of [["FESTIVAL_STARTS",0],["FESTIVAL_COUNTS",1]]) {
   const values = kitConstants.match(new RegExp(`${name}: [^=]+ = (\\[[^\\]]+\\])`));
   assert.ok(values);

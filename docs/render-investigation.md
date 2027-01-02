@@ -1,5 +1,42 @@
 # Environment quality and rendering costs
 
+## Blood stage games and chess
+
+`StageGameKind` and its registry place at most one of each game across the
+whole doof. Chess sits within the selected stage’s full-gain listening area,
+clear of trails, trucks, stationary crowds and reserved walking routes.
+The camp chair and seated actor pose are reused. The Blender export adds
+a table plus six live-instanced piece models: **28 models, 99,143 vertices,
+6,242,296 bytes**. No game-specific asset request, JS dependency or worker.
+
+The rules, history, selection, promotion, rematch UI and opponent all run in
+Blood. The two-ply opponent evaluates one root candidate per animation frame;
+walking is frozen while seated, not the song/crowd clocks. Pausing or leaving
+the table freezes the opponent. A match survives standing up, settings and
+context restoration in the same page visit, but not a reload. Draws by
+threefold repetition and fifty moves are automatic in this casual game.
+
+71 native tests pass, including published perft fixtures (8,902 starting-position leaves,
+97,862 Kiwipete leaves, plus promotion, pinned-piece and en-passant fixtures),
+both castlings/rook rights, all promotions, end states, normalized repetition
+keys, incremental thinking, input validation and seating/reset lifecycle.
+Browser checks exercise actual Blood controls, two opponent replies, world
+piece matching, uninterrupted stage media, pause/resume, leave/return, a native
+phone-sized touch and confirmed/cancelled rematches.
+
+M1 Pro / ANGLE Metal, 1200×750 selected-detail canvas: seated live cadence
+**60 FPS**, **7.5–8.0 ms** whole-frame GPU time across seated runs, final distant
+target 618×386.
+The first instrumented reading was 47 FPS; a CPU profile identified repeated
+test-only `getUniform` GPU synchronizations. Prop capture now does that read
+only while requested, rather than misreporting it as application load.
+Artifacts: `target/chess-{desktop,mobile}.png`, `target/chess-performance.json`.
+Physical-phone GPU, thermal behaviour and screen-reader testing remain
+unverified. The opponent is deliberately basic, not tournament strength.
+One forced-restoration run hit the existing local `ERR_SOCKET_NOT_CONNECTED`
+asset-fetch failure; an unchanged full rerun passed. No fetch retry policy
+or general recovery fix is claimed here.
+
 ## Campsite addition
 
 Seeded campsites fill suitable gaps beside inter-stage trails. They contain

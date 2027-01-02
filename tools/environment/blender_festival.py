@@ -349,6 +349,49 @@ for side in (-1,1):
     cube("Camping chair arm",(side*.44,.67,-.02),(.055,.025,.35),(.10,.13,.12),6,.025)
 finish("Camping chair")
 
+# A real board in the world; the six piece meshes are instanced from the live match.
+cube("Chess table top", (0,.73,0), (.60,.05,.60), WOOD, 4, .025)
+for x in (-.48,.48):
+    for z in (-.48,.48):
+        rod("Chess table leg", (x,.02,z), (x,.71,z), .045, WOOD, 4)
+cube("Chess board frame", (0,.785,0), (.44,.015,.44), (.14,.08,.04), 6, .008)
+for row in range(8):
+    for col in range(8):
+        cube("Chess square", ((col-3.5)*.1,.801,(row-3.5)*.1), (.05,.002,.05),
+             (.69,.61,.43) if (row+col)%2==0 else (.08,.13,.14), 6, 0)
+finish("Chess table")
+for piece in ("Pawn","Knight","Bishop","Rook","Queen","King"):
+    height = {"Pawn":.10,"Knight":.13,"Bishop":.145,"Rook":.12,"Queen":.16,"King":.18}[piece]
+    rod(piece+" foot",(0,.006,0),(0,.018,0),.034,CREAM,24,top=.029)
+    rod(piece+" stem",(0,.018,0),(0,height*.70,0),.024,CREAM,24,top=.013)
+    if piece=="Pawn":
+        oval("Pawn head",(0,.083,0),(.023,.023,.023),CREAM,24)
+    elif piece=="Knight":
+        # Extruded horse profile, with a projecting muzzle and two ears.
+        profile=[(-.02,.04),(.015,.04),(.024,.095),(.036,.105),(.026,.125),(.005,.13),(-.006,.11),(-.028,.09)]
+        verts=[(x,y,z) for x in (-.014,.014) for z,y in profile]
+        n=len(profile)
+        surface("Knight horse",verts,[tuple(range(n-1,-1,-1)),tuple(range(n,n*2))]+
+                [(j,(j+1)%n,(j+1)%n+n,j+n) for j in range(n)],CREAM,24)
+    elif piece=="Bishop":
+        oval("Bishop mitre",(0,.119,0),(.022,.032,.022),CREAM,24)
+        oval("Bishop tip",(0,.15,0),(.008,.009,.008),CREAM,24)
+    elif piece=="Rook":
+        rod("Rook tower",(0,.075,0),(0,.108,0),.031,CREAM,24)
+        for x,z in ((-.022,0),(.022,0),(0,-.022),(0,.022)):
+            cube("Rook crenellation",(x,.118,z),(.01,.014,.01),CREAM,24,.001)
+    else:
+        rod(piece+" collar",(0,height*.67,0),(0,height*.72,0),.028,CREAM,24)
+        oval(piece+" crown",(0,height*.81,0),(.024,.018,.024),CREAM,24)
+        if piece=="King":
+            cube("King cross upright",(0,.166,0),(.005,.022,.005),CREAM,24,.001)
+            cube("King cross arms",(0,.174,0),(.016,.005,.005),CREAM,24,.001)
+        else:
+            for k in range(6):
+                angle=k*math.tau/6
+                oval("Queen crown point",(.021*math.cos(angle),.148,.021*math.sin(angle)),(.006,.012,.006),CREAM,24)
+    finish("Chess "+piece.lower())
+
 # Export evaluated bevels, text and smooth split normals in the existing validated mesh format.
 vertices, indices, ranges = array.array("f"), array.array("I"), []
 unique = {}
@@ -376,7 +419,7 @@ for objects in models:
                 indices.append(unique[values])
         evaluated.to_mesh_clear()
     ranges.append([start,len(indices)-start])
-assert len(models)==21 and len(vertices)//12<1000000
+assert len(models)==28 and len(vertices)//12<1000000
 assert all(c>0 and c%3==0 for _,c in ranges)
 assert all(math.isfinite(v) for v in vertices)
 OUTPUT.mkdir(exist_ok=True)
@@ -408,6 +451,8 @@ for model, objects in enumerate(models):
     elif model==18: offset = Vector((-14,0,9))
     elif model==19: offset = Vector((-16,0,1))
     elif model==20: offset = Vector((-8,0,9))
+    elif model==21: offset = Vector((-5,0,4))
+    elif model>21: offset = Vector((-5+(model-24.5)*.10,.80,4))
     for obj in objects:
         transform = Matrix.Translation(cv(offset))
         bone = obj["festival_bone"]
@@ -443,6 +488,7 @@ for name,eye,target,lens in [
     ("Lantern inspection",(-5,4.5,9),(-8,3,6),60),
     ("Lighting inspection",(2.5,5.8,2),(4.5,4.9,-1.4),55),
     ("Camping inspection",(-22,6,-4),(-13,1,6),43),
+    ("Chess inspection",(-3.6,1.8,6),(-5,.7,4),48),
 ]:
     bpy.ops.object.camera_add(location=cv(eye))
     preview = bpy.context.object

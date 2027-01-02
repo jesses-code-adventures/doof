@@ -44,8 +44,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         }
         v.el("canvas") { v =>
             v.attr("id", "world"); v.attr("tabindex", "0")
-            v.attr("aria-label", "Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. Space to jump. F for video fullscreen near a screen. Escape to pause.")
+            v.attr("aria-label", "Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. E near a game to sit down. Space to jump. F for video fullscreen near a screen. Escape to stand up or pause.")
         }
+        chess_view(s, mut v)
         for i in 0..s.album.songs.len() {
             if !s.album.songs[i].video.is_empty() {
                 v.el("video") { v =>
@@ -100,7 +101,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.span { v => v.class("location-name"); v.text(s.album.songs[s.nearby].title.clone()) }
             }
         }
-        if s.entered && !s.paused {
+        if s.entered && !s.paused && s.playing_game is .None {
             if s.food is .Some(food) {
                 held_food(food, mut v)
                 v.div { v =>
@@ -118,6 +119,12 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.span { v => v.text("buy: ${truck_menu(s.trucks[i].kind)}") }
                 }
             }
+            if nearby_game(s) is .Some(_) {
+                v.el("button") { v =>
+                    v.attr("id", "play-game"); v.attr("type", "button"); v.class("game-hint"); v.on_click(.PlayGame)
+                    v.text("E · Sit down & play chess")
+                }
+            }
         }
         if s.dev && s.entered {
             v.div { v =>
@@ -129,7 +136,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 }
             }
         }
-        if s.entered && !s.paused {
+        if s.entered && !s.paused && s.playing_game is .None {
             v.div { v => v.class("crosshair"); v.attr("aria-hidden", "true") }
             v.div { v =>
                 v.attr("id", "joystick"); v.class("joystick"); v.attr("aria-label", "Drag to walk")
@@ -166,7 +173,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 }
                 for i in 0..s.album.songs.len() {
                     v.el("button") { v =>
+                        for game in s.games { if game.stage == i { v.attr("data-game", "chess") } }
                         v.attr("type", "button"); v.on_click(.Visit(i)); v.text(s.album.songs[i].title.clone())
+                        for game in s.games { if game.stage == i { v.text(" · Chess") } }
                     }
                 }
             }
@@ -178,9 +187,10 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.p { v => v.text("Move"); v.el("kbd") { v => v.text("WASD / ↑↓←→") } }
                     v.p { v => v.text("Look"); v.span { v => v.text("Mouse / drag") } }
                     v.p { v => v.text("Turn"); v.el("kbd") { v => v.text("Q / E") } }
+                    v.p { v => v.text("Buy / sit at game"); v.el("kbd") { v => v.text("E nearby") } }
                     v.p { v => v.text("Jump"); v.el("kbd") { v => v.text("Space") } }
                     v.p { v => v.text("Video fullscreen"); v.el("kbd") { v => v.text("F") } }
-                    v.p { v => v.text("Pause"); v.el("kbd") { v => v.text("Esc") } }
+                    v.p { v => v.text("Stand up / pause"); v.el("kbd") { v => v.text("Esc") } }
                 }
                 v.div { v =>
                     v.class("touch-controls")

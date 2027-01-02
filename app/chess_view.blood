@@ -1,0 +1,98 @@
+namespace bush
+
+pub fn chess_piece_name(piece: i32) -> str {
+    if piece == 0i32 { return "empty" }
+    "${if piece > 0i32 { "White" } else { "Black" }} ${["", "pawn", "knight", "bishop", "rook", "queen", "king"][chess_abs(piece).to_u64()]}"
+}
+
+pub fn chess_view(s: State, mut v: web.View<Msg>) {
+    let g = s.chess
+    v.section { v =>
+        v.attr("id", "stage-game"); v.class("chess-panel"); v.attr("aria-label", "Chess with a stage regular")
+        if s.playing_game is .None || s.paused { v.attr("hidden", "") }
+        if s.playing_game is .Some(_) {
+            v.div { v =>
+                v.class("chess")
+                v.header { v =>
+                    v.div { v =>
+                        v.h2 { v => v.text("One more game?") }
+                        v.p { v => v.text("No clock. Stay for the song.") }
+                    }
+                    v.el("button") { v =>
+                        v.attr("id", "chess-leave"); v.attr("type", "button"); v.on_click(.LeaveGame)
+                        v.text("Stand up"); v.el("small") { v => v.text("Esc") }
+                    }
+                }
+                v.p { v =>
+                    v.attr("id", "chess-status"); v.attr("role", "status"); v.attr("aria-live", "polite")
+                    v.text(chess_status(g))
+                }
+                v.div { v =>
+                    v.attr("id", "chess-board"); v.attr("role", "group")
+                    v.attr("aria-label", "Chessboard. You play White. Select a piece, then a highlighted destination. Arrow keys move between squares.")
+                    for square in 0..64u64 {
+                        let piece = g.position.board[square]
+                        let legal = false
+                        if g.selected is .Some(from) {
+                            for m in g.legal { if m.from == from && m.to == square { legal = true } }
+                        }
+                        let last = false
+                        if g.last is .Some(m) { last = m.from == square || m.to == square }
+                        let selected = g.selected == .Some(square)
+                        let color = if (square / 8u64 + square % 8u64) % 2u64 == 0u64 { "light" } else { "dark" }
+                        v.el("button") { v =>
+                            v.attr("type", "button"); v.attr("data-square", chess_square_name(square)); v.attr("data-index", "$square")
+                            v.class("chess-square $color ${if piece > 0i32 { "white-piece" } else { "black-piece" }}${if selected { " selected" } else { "" }}${if legal { " legal" } else { "" }}${if last { " last" } else { "" }}")
+                            v.attr("tabindex", if square == g.focus { "0" } else { "-1" })
+                            v.attr("aria-label", "${chess_square_name(square)}: ${chess_piece_name(piece)}${if legal { ", legal destination" } else { "" }}")
+                            v.attr("aria-pressed", if selected { "true" } else { "false" })
+                            if s.paused || !g.position.white || g.result != .Playing || g.promotion is .Some(_) || g.confirm_new { v.attr("disabled", "") }
+                            v.on_click(.ChessSquare(square))
+                            if piece != 0i32 { v.text(["", "♟", "♞", "♝", "♜", "♛", "♚"][chess_abs(piece).to_u64()]) }
+                        }
+                    }
+                }
+                if g.promotion is .Some(_) {
+                    v.div { v =>
+                        v.attr("id", "chess-promotion"); v.attr("role", "group"); v.attr("aria-label", "Choose promotion")
+                        v.span { v => v.text("Promote to") }
+                        for piece in [5i32, 4i32, 3i32, 2i32] {
+                            v.el("button") { v =>
+                                v.attr("type", "button"); v.on_click(.ChessPromote(piece))
+                                if s.paused || g.confirm_new { v.attr("disabled", "") }
+                                v.text(["", "", "knight", "bishop", "rook", "queen"][piece.to_u64()])
+                            }
+                        }
+                    }
+                }
+                v.p { v =>
+                    v.attr("id", "chess-help")
+                    v.text("You’re White. Tap a piece, then its destination. Arrow keys also work.")
+                }
+                v.div { v =>
+                    v.class("chess-actions")
+                    v.el("button") { v =>
+                        v.attr("id", "chess-new"); v.attr("type", "button"); v.on_click(.ChessNew); v.text("New game")
+                        if s.paused { v.attr("disabled", "") }
+                    }
+                    v.span { v => v.text("Match stays here when you stand up.") }
+                }
+                if g.confirm_new {
+                    v.div { v =>
+                        v.class("chess-confirm"); v.attr("id", "chess-confirm")
+                        v.p { v => v.text("Start over? Your current match will be lost.") }
+                        v.el("button") { v => v.attr("id", "chess-restart"); v.attr("type", "button"); v.on_click(.ChessConfirm); v.text("Start new game") }
+                        v.el("button") { v => v.attr("id", "chess-keep"); v.attr("type", "button"); v.on_click(.ChessCancel); v.text("Keep playing") }
+                    }
+                }
+                v.p { v =>
+                    v.attr("id", "chess-moves"); v.attr("aria-label", "Moves played")
+                    for i in 0..g.moves.len() {
+                        if i % 2u64 == 0u64 { v.text("${i / 2u64 + 1u64}. ") }
+                        v.text("${g.moves[i]} ")
+                    }
+                }
+            }
+        }
+    }
+}

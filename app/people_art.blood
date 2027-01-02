@@ -13,6 +13,14 @@ pub struct Actor {
 
 pub fn actor_instances(s: State) -> Vec<Actor> {
     let actors: Vec<Actor> = []
+    if s.environment_ready {
+        for game in s.games {
+            let pos = game_point(game, 0.0, -1.35)
+            if distance(pos, s.pos) < 58.0 {
+                actors.push(Actor { pos, yaw: game.yaw + std.f32.PI, seed: 0.69, mode: 4.0, phase: s.crowd_time * 0.35 })
+            }
+        }
+    }
     for i in 0..s.stages.len() {
         let stage = s.stages[i]
         let mode = song_cue(s.album.songs[i], s.clocks[i]).crowd
