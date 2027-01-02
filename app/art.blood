@@ -119,14 +119,6 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
         }
     }
     g.uniform_4f("u_campLight", camp_light.x, camp_light.z, ground_height(camp_light, s.stages, s.camps) + 2.72, camp_power)
-    let terrain_camps: Vec<f32> = []
-    for camp in s.camps {
-        if distance(camp.center, s.pos) < 190.0 && terrain_camps.len() < 100u64 {
-            for value in [camp.center.x, camp.center.z, stage_ground(camp.center, s.stages), camp.radius_x + 3.0] { terrain_camps.push(value) }
-        }
-    }
-    g.uniform_1i("u_terrainCampCount", (terrain_camps.len() / 4u64).to_i32())
-    if !terrain_camps.is_empty() { g.uniform_4fv("u_terrainCamps[0]", terrain_camps) }
     let video_stage = -1.0
     match s.screen_stage { .Some(i) => video_stage = i.to_f32(), .None => {} }
     g.uniform_1f("u_videoStage", video_stage)
@@ -213,6 +205,24 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
     }
     g.bind_texture(0u32, 1u32, "u_trees")
     g.uniform_2f("u_treeOrigin", tx, tz)
+    // A camera-centred heightfield lets the fragment march hills in O(1) per step.
+    let hx = std.f32.floor(s.pos.x / TERRAIN_STEP) * TERRAIN_STEP - TERRAIN_SPAN * 0.5
+    let hz = std.f32.floor(s.pos.z / TERRAIN_STEP) * TERRAIN_STEP - TERRAIN_SPAN * 0.5
+    if fresh || hx != s.terrain_x || hz != s.terrain_z {
+        let heights: Vec<u8> = Vec.with_capacity<u8>(TERRAIN_GRID * TERRAIN_GRID * 4u64)
+        for z in 0..TERRAIN_GRID {
+            for x in 0..TERRAIN_GRID {
+                let h = ground_height(Point { x: hx + (x.to_f32() + 0.5) * TERRAIN_STEP,
+                                              z: hz + (z.to_f32() + 0.5) * TERRAIN_STEP }, s.stages, s.camps)
+                let b = terrain_byte(h)
+                heights.push(b); heights.push(b); heights.push(b); heights.push(255u8)
+            }
+        }
+        g.create_texture_rgba(9u32, TERRAIN_GRID.to_u32(), TERRAIN_GRID.to_u32(), heights, true, false)
+        s.terrain_x = hx; s.terrain_z = hz
+    }
+    g.bind_texture(9u32, 9u32, "u_height")
+    g.uniform_2f("u_heightOrigin", hx, hz)
     g.create_texture_rgba(2u32, 0u32, 0u32, [], true, false)
     g.bind_texture(1u32, 2u32, "u_video")
 }
@@ -279,6 +289,33 @@ float ellipsoid(vec3 p,vec3 r) {
     return k0*(k0-1.)/max(k1,.001);
 }
 vec2 pick(vec2 a, vec2 b) { return a.x<b.x?a:b; }
+vec3 heightNormal(vec2 p) {
+    float e=.4;
+    return normalize(vec3(groundHeight(p-vec2(e,0))-groundHeight(p+vec2(e,0)),2.*e,
+        groundHeight(p-vec2(0,e))-groundHeight(p+vec2(0,e))));
+}
+// March the cached heightfield so approaching hills occlude correctly at grazing angles.
+float groundMarch(vec3 ro,vec3 rd,float limit) {
+    if(rd.y>=-.001) return -1.;
+    float prev=.03,t=.03;
+    for(int i=0;i<36;i++) {
+        vec3 p=ro+rd*t;
+        float above=p.y-groundHeight(p.xz);
+        if(above<=0.) {
+            float lo=prev,hi=t;
+            for(int j=0;j<4;j++) {
+                float mid=(lo+hi)*.5;
+                vec3 q=ro+rd*mid;
+                if(q.y>groundHeight(q.xz)) lo=mid; else hi=mid;
+            }
+            return (lo+hi)*.5;
+        }
+        prev=t;
+        t+=clamp(above/max(.25-rd.y,.12),.3,8.);
+        if(t>limit) break;
+    }
+    return -1.;
+}
 vec3 stageCell(vec2 p) {
     vec3 nearest=vec3(0,0,-1);
     float best=1e9;
@@ -693,12 +730,12 @@ vec2 stageShape(vec3 a,float id,float style) {
 vec2 scene(vec3 p,vec3 c) {
     // Above all geometry, preserve the 3 m step and glow weight without searching the forest.
     if(p.y>31.) return vec2(4.,1.);
-    float floorHeight=groundHeightAt(p.xz,c.z),above=p.y-floorHeight;
+    float floorHeight=groundHeight(p.xz),above=p.y-floorHeight;
     vec2 hit=vec2(above*.7,1.);
     if(u_environmentReady==0) {
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
-    vec3 q=p-vec3(t.x,groundHeightAt(t,c.z),t.y);
+    vec3 q=p-vec3(t.x,groundHeight(t),t.y);
     float seed=tree.z;
     if(seed>=0. && abs(q.y)<23. && dot(q.xz,q.xz)<36.) {
         hit=pick(hit,treeShape(q,seed));
@@ -714,7 +751,7 @@ vec2 scene(vec3 p,vec3 c) {
     if(u_environmentReady==0 && above<1.7 && distance(p.xz,u_eye.xz)<65.) {
         vec3 shrub=closestShrub(p.xz);
         if(shrub.z>=0.) {
-            vec3 b=p-vec3(shrub.x,groundHeightAt(shrub.xy,c.z),shrub.y);
+            vec3 b=p-vec3(shrub.x,groundHeight(shrub.xy),shrub.y);
             float h=.35+shrub.z*.75;
             float r=.5+fract(shrub.z*19.23)*.8;
             if(length(b.xz)<=r+.5 && b.y<=h*1.15 && b.y>-.1) {
@@ -816,15 +853,20 @@ vec3 lightAt(vec3 p,vec3 n,float mat,vec3 c) {
         else if(mat<15.) color=vec3(.025,.018,.04);
         else color=outfitColor(seed,mat<16.?1:2,a);
     } else if(mat<1.5) {
+        float elevation=groundHeight(p.xz);
+        float damp=smoothstep(-4.2,-.3,elevation);
         float earth=noise(p.xz*.055);
-        color=mix(vec3(.06,.075,.05),vec3(.21,.19,.12),earth);
+        color=mix(mix(vec3(.11,.16,.075),vec3(.23,.17,.105),earth),
+                  mix(vec3(.04,.075,.045),vec3(.13,.18,.09),earth),damp);
         if(u_environmentReady==1) {
             vec2 warp=vec2(noise(p.xz*.037),noise(p.zx*.029+17.))*1.7;
             vec3 detail=materialTile(3.,p.xz*.28+warp).rgb;
             vec3 broad=materialTile(3.,mat2(.8,.6,-.6,.8)*p.xz*.13+warp.yx).rgb;
             color=mix(detail,broad,smoothstep(.2,.8,noise(p.xz*.035)));
+            color*=mix(vec3(1.2,.96,.7),vec3(.78,1.08,.75),damp);
         }
         color*=mix(vec3(.68,.78,.61),vec3(1.13,1.03,.85),noise(p.xz*.022+31.));
+        color*=.82+.36*noise(p.xz*1.6)*noise(p.zx*2.3+11.);
         float path=pathDistance(trailAt(p.xz));
         if(c.z>=0.) path=min(path,max(length(a.xz)-10.,0.));
         color=mix(vec3(.23,.20,.15),color,smoothstep(1.,2.6,path));
@@ -909,7 +951,7 @@ vec3 surfaceLight(vec3 p,vec3 n,vec3 c) {
     }
     vec3 tree=closestTree(p.xz);
     vec2 t=tree.xy;
-    vec3 l=p-vec3(t.x+.9,groundHeightAt(t,c.z)+2.4,t.y);
+    vec3 l=p-vec3(t.x+.9,groundHeight(t)+2.4,t.y);
     if(tree.z>.48)
         illumination+=vec3(1.,.46,.14)*1.8/(1.+dot(l,l)*.9);
     if(u_campLight.w>0.) {
@@ -980,14 +1022,6 @@ pub fn shader(near: bool) -> str {
     let pass = if near { "1" } else { "0" }
     let body = shader_library()
     let main = r#"
-// Ground normal from the heightfield; slot avoids the O(stages) nearest scan per tap.
-vec3 groundNormal(vec2 p,float slot) {
-    float e=.12;
-    return normalize(vec3(groundHeightAt(p-vec2(e,0),slot)-groundHeightAt(p+vec2(e,0),slot),2.*e,
-        groundHeightAt(p-vec2(0,e),slot)-groundHeightAt(p+vec2(0,e),slot)));
-}
-// cheap eyepoint height: ground locally flat over the near/falloff range is within a metre.
-float groundAt(vec3 ro,vec3 rd) { return (groundHeightAt(ro.xz, stageCell(ro.xz).z) - ro.y)/rd.y; }
 void main() {
     gl_FragDepth=1.;
     vec2 uv=(v_uv*2.-1.)*vec2(u_resolution.x/u_resolution.y,1.);
@@ -1033,9 +1067,8 @@ void main() {
         stop=min(14.,nearest+1.);
     }
     if(groundOnly) {
-        // Coarse depth already tracks the heightfield; one flat-at-eye tap lands the grain/depth.
-        float metres=clamp(groundAt(ro,rd),start,stop);
-        if(rd.y<-.001) {
+        float metres=groundMarch(ro,rd,stop);
+        if(metres>0.) {
         vec3 ground=ro+rd*metres;
         // Lighting varies slowly across bare ground; only its fine grain needs another sample.
         float grain=(.8+.2*noise(ground.xz*35.))/.9;
@@ -1070,7 +1103,8 @@ void main() {
     }
     // Continue bare terrain through the fog beyond the object march's 125 m range.
     if(u_nearPass==0 && !found && rd.y<-.001) {
-        float metres=groundAt(ro,rd);
+        float metres=groundMarch(ro,rd,280.);
+        if(metres<0.) metres=min(280.,(groundHeight(ro.xz)-ro.y)/rd.y);
         if(metres>0.) {
             t=max(t,metres); p=ro+rd*t; cell=stageCell(p.xz);
             mat=1.; found=true;
@@ -1091,7 +1125,7 @@ void main() {
     vec3 col;
     if(found) {
         vec3 n;
-        if(mat<1.5) n=groundNormal(p.xz,cell.z);
+        if(mat<1.5) n=heightNormal(p.xz);
         else if(u_nearPass==1) n=screenNormal;
         else {
             // Stage geometry is contained well inside its cell, including normal samples.

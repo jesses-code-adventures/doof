@@ -1,5 +1,14 @@
 namespace bush
 
+pub const TERRAIN_GRID: u64 = 128u64
+pub const TERRAIN_STEP: f32 = 2.0
+pub const TERRAIN_SPAN: f32 = 256.0
+pub const TERRAIN_RANGE: f32 = 16.0
+
+pub fn terrain_byte(height: f32) -> u8 {
+    std.f32.round(std.num.clamp((height + TERRAIN_RANGE * 0.5) / TERRAIN_RANGE, 0.0, 1.0) * 255.0).to_u8()
+}
+
 // Keep these inexpensive waves and clearing blends identical to terrain_glsl().
 pub fn terrain_base(p: Point) -> f32 {
     1.7 * std.f32.sin(p.x * 0.021 + p.z * 0.013) +
@@ -49,43 +58,18 @@ pub fn camera_height(s: State) -> f32 { ground_height(s.pos, s.stages, s.camps) 
 
 pub fn terrain_glsl() -> str {
     r#"
-uniform highp int u_stageCount,u_terrainCampCount;
-uniform vec4 u_stages[25],u_stageBasis[25],u_terrainCamps[25];
+uniform highp int u_stageCount;
+uniform vec4 u_stages[25],u_stageBasis[25];
+uniform sampler2D u_height;
+uniform vec2 u_heightOrigin;
 float terrainBase(vec2 p) {
     return 1.7*sin(p.x*.021+p.y*.013)+.8*sin(p.y*.037-p.x*.009)+.45*sin(p.x*.051+p.y*.043);
 }
-float terrainStage(vec2 p) {
-    float best=1e20,slot=-1.;
-    for(int i=0;i<25;i++) {
-        if(i>=u_stageCount) break;
-        vec2 d=p-u_stages[i].xy;
-        float dist=dot(d,d);
-        if(dist<best) { best=dist; slot=float(i); }
-    }
-    return slot;
+// Shared 2 m heightfield baked from ground_height(); keeps ground, props and feet aligned.
+float groundHeight(vec2 p) {
+    vec2 uv=(p-u_heightOrigin)/256.;
+    if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) return terrainBase(p);
+    return texture(u_height,uv).r*16.-8.;
 }
-float groundHeightAt(vec2 p,float slot) {
-    float height=terrainBase(p),weight=1.;
-    if(slot>=0.) {
-        int i=int(slot);
-        float radius=20.*u_stages[i].w;
-        float blend=smoothstep(radius,34.,distance(p,u_stages[i].xy));
-        if(blend<.000001) return u_stageBasis[i].z;
-        float w=(1.-blend)/blend;
-        height+=u_stageBasis[i].z*w; weight+=w;
-    }
-    for(int i=0;i<25;i++) {
-        if(i>=u_terrainCampCount) break;
-        vec4 camp=u_terrainCamps[i];
-        vec2 delta=p-camp.xy;
-        if(dot(delta,delta)>=(camp.w+8.)*(camp.w+8.)) continue;
-        float blend=smoothstep(camp.w,camp.w+8.,length(delta));
-        if(blend<.000001) return camp.z;
-        float w=(1.-blend)/blend;
-        height+=camp.z*w; weight+=w;
-    }
-    return height/weight;
-}
-float groundHeight(vec2 p) { return groundHeightAt(p,terrainStage(p)); }
 "#
 }

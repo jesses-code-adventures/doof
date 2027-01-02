@@ -84,6 +84,8 @@ pub struct State {
     pub clocks: Vec<MediaClock> = []
     pub tree_x: f32 = 1000000.0
     pub tree_z: f32 = 1000000.0
+    pub terrain_x: f32 = 1000000.0
+    pub terrain_z: f32 = 1000000.0
 }
 
 @derive(Eq)

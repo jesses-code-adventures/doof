@@ -68,7 +68,16 @@ test "camera height adds terrain to walking jumping and seated eye offsets" {
     assert std.f32.abs(camera_height(s) - floor - EYE_HEIGHT - 0.75) < 0.00001
     s.playing_game = .Some(0u64)
     assert std.f32.abs(camera_height(s) - floor - 1.18) < 0.00001
-    assert shader(false).contains("groundAt(ro,rd)") && !shader(false).contains("for(int i=0;i<112") && !shader(false).contains("groundRay")
+    assert shader(false).contains("groundMarch") && shader(false).contains("u_height")
+    assert !shader(false).contains("for(int i=0;i<112") && !shader(false).contains("groundRay")
+    assert terrain_byte(-9.0) == 0u8 && terrain_byte(9.0) == 255u8 && terrain_byte(0.0) == 128u8
+    let s = new_state(r#"{"title":"Night","artist":"","songs":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"},{"title":"E"},{"title":"F"}]}"#)
+    for i in 0..s.stages.len() {
+        let h = ground_height(s.stages[i].center, s.stages, s.camps)
+        let b = terrain_byte(h)
+        assert b > 0u8 && b < 255u8
+        assert std.f32.abs(b.to_f32() / 255.0 * TERRAIN_RANGE - TERRAIN_RANGE * 0.5 - h) < TERRAIN_RANGE / 510.0 + 0.0001
+    }
     assert festival_vertex(false).contains("groundHeight(a_instance.xy)")
     assert !festival_shader(false).contains("if(v_world.y<0.)")
 }
