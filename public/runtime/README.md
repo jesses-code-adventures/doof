@@ -1,16 +1,13 @@
 # blood-web runtime
 
-`blood-boot.min.js`, `blood-motion.min.js`, and `blood-net.min.js` are built from
-blood-web `7455e0ebf55a8fe4691380ed100dc1eef2054687` with `bun scripts/build-js.mjs`.
-Before building, change `CREATE_EL` in `js/blood-core.js` to use
-`document.createElementNS("http://www.w3.org/2000/svg", tag)` for our SVG tags:
-`svg`, `path`, `g`, `defs`, `mask`, `clipPath`, `circle`, `rect`, and `ellipse`.
-This preserves dynamically inserted food artwork; v4 otherwise creates HTML
-elements for these tags. All other tags use `document.createElement(tag)`.
-With Bun 1.3.11, explicitly rename the two dynamic imports in `blood-core.js` to
-`blood-{motion,net}.min.js` and bundle `blood-boot.js` with those paths external
-(`external: ["*blood-motion.min.js", "*blood-net.min.js"]`); the upstream
-`onResolve` plugin does not preserve its rewritten external paths on that version.
+`blood-boot.min.js`, `blood-motion.min.js`, `blood-net.min.js`, and
+`blood-host.min.js` are the checked-in pre-built bundles from blood-web
+`5740507f6f6a908740f3d2f03ee45a0842894d33` (`js/*.min.js`), copied verbatim.
+Upstream now creates SVG and MathML elements in their DOM namespaces via
+`OP_CREATE_EL_NS`, so the earlier `CREATE_EL` `createElementNS` patch is no
+longer needed to preserve the dynamically inserted food artwork. The three
+lazy chunks are content-hashed and their relative imports rewritten by
+`web.build.Site` at build time.
 
 `blood-gpu.js` retains the application's video-texture, render-target depth,
 and external indexed-mesh uploads (vegetation and Blender festival kit).

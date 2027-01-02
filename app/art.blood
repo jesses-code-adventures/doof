@@ -50,17 +50,17 @@ pub fn paint(mut s: State, mut cmds: web.Cmds<Msg>) {
         s.ready = true
     }
     if fresh || resized {
-        g.create_texture_rgba(4u32, near_width, near_height, [], true, false)
+        g.create_texture_rgba(4u32, near_width, near_height, [], web.TextureOptions { linear: true })
         g.create_fbo(2u32, 4u32)
         let w = std.num.max(1u32, near_width / 4u32)
         let h = std.num.max(1u32, near_height / 4u32)
-        g.create_texture_rgba(5u32, w, h, [], true, false)
+        g.create_texture_rgba(5u32, w, h, [], web.TextureOptions { linear: true })
         g.create_fbo(3u32, 5u32)
-        g.create_texture_rgba(6u32, w, h, [], true, false)
+        g.create_texture_rgba(6u32, w, h, [], web.TextureOptions { linear: true })
         g.create_fbo(4u32, 6u32)
     }
     if fresh || far_width != s.far_width || far_height != s.far_height {
-        g.create_texture_rgba(3u32, far_width, far_height, [], true, false)
+        g.create_texture_rgba(3u32, far_width, far_height, [], web.TextureOptions { linear: true })
         g.create_fbo(1u32, 3u32)
         s.far_width = far_width; s.far_height = far_height
     }
@@ -200,12 +200,12 @@ pub fn upload_scene(mut s: State, mut g: web.GpuBuffer, fresh: bool) {
                 mask.push(if exists { 255u8 } else { 0u8 })
             }
         }
-        g.create_texture_rgba(1u32, 64u32, 32u32, mask, false, false)
+        g.create_texture_rgba(1u32, 64u32, 32u32, mask, web.TextureOptions { linear: false })
         s.tree_x = tx; s.tree_z = tz
     }
     g.bind_texture(0u32, 1u32, "u_trees")
     g.uniform_2f("u_treeOrigin", tx, tz)
-    g.create_texture_rgba(2u32, 0u32, 0u32, [], true, false)
+    g.create_texture_rgba(2u32, 0u32, 0u32, [], web.TextureOptions { linear: true })
     g.bind_texture(1u32, 2u32, "u_video")
 }
 
