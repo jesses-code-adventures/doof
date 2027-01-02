@@ -1,0 +1,79 @@
+namespace bush
+
+pub fn table_view(s: State, kind: StageGameKind, g: TableGame, mut v: web.View<Msg>) {
+    let legal = table_legal(kind, g.position)
+    v.section { v =>
+        v.attr("id", "stage-game"); v.class("chess-panel"); v.attr("aria-label", "${game_name(kind)} with a stage regular")
+        if s.paused { v.attr("hidden", "") }
+        v.div { v =>
+            v.class("table-game")
+            v.header { v =>
+                v.class("chess-toolbar")
+                v.el("h2") { v => v.text(game_name(kind)) }
+                v.el("button") { v =>
+                    v.class("table-close"); v.attr("type", "button"); v.on_click(.LeaveGame)
+                    v.attr("aria-label", "Close ${game_name(kind)} and stand up"); v.attr("title", "Close · Esc")
+                    v.el("svg") { v =>
+                        v.attr("viewBox", "0 0 20 20"); v.attr("aria-hidden", "true")
+                        v.attr("fill", "none"); v.attr("stroke", "currentColor"); v.attr("stroke-width", "1.5")
+                        v.el("path") { v => v.attr("d", "m5 5 10 10M15 5 5 15") }
+                    }
+                }
+            }
+            v.p { v => v.class("table-status"); v.attr("role", "status"); v.attr("aria-live", "polite"); v.text(table_status(kind, g)) }
+            if kind == .Reversi {
+                v.div { v =>
+                    v.class("reversi-board"); v.attr("role", "group"); v.attr("aria-label", "Reversi board. You play dark. Choose a marked legal square.")
+                    for i in 0..64u64 {
+                        let allowed = for m in legal { if m == i { break true } } else { false }
+                        v.el("button") { v =>
+                            v.attr("type", "button"); v.class("reversi-square${if g.last == .Some(i) { " last" } else { "" }}")
+                            v.attr("aria-label", "${chess_square_name(i)}: ${if g.position.board[i] > 0i32 { "your dark disc" } else if g.position.board[i] < 0i32 { "opponent's light disc" } else if allowed { "legal move" } else { "empty" }}")
+                            v.on_click(.TableMove(i))
+                            if s.paused || !allowed || !g.position.human || g.confirm_new { v.attr("disabled", "") }
+                            if g.position.board[i] != 0i32 {
+                                v.span { v => v.class("reversi-disc ${if g.position.board[i] > 0i32 { "dark" } else { "light" }}"); v.attr("aria-hidden", "true") }
+                            } else if allowed { v.span { v => v.class("reversi-dot"); v.attr("aria-hidden", "true") } }
+                        }
+                    }
+                }
+                v.p { v => v.class("table-rules"); v.text("You are dark and move first. Bracket light discs in any straight line to flip them. Marked squares are legal. A side with no move passes automatically; when neither can move, most discs wins.") }
+            } else {
+                v.div { v =>
+                    v.class("mancala-board"); v.attr("role", "group"); v.attr("aria-label", "Kalah board. Your six pits are the bottom row, sowing toward your store on the right.")
+                    v.div { v => v.class("mancala-store opponent"); v.attr("aria-label", "Opponent's store: ${g.position.board[13u64]}"); v.text("${g.position.board[13u64]}") }
+                    for row in 0..2u64 {
+                        for col in 0..6u64 {
+                            let pit = if row == 0u64 { 12u64 - col } else { col }
+                            v.el("button") { v =>
+                                v.attr("type", "button"); v.class("mancala-pit${if g.last == .Some(pit) { " last" } else { "" }}")
+                                v.attr("aria-label", "${if row == 0u64 { "Opponent's" } else { "Your" }} pit ${if row == 0u64 { 6u64 - col } else { col + 1u64 }}: ${g.position.board[pit]} stones")
+                                v.attr("style", "grid-row:${row + 1u64};grid-column:${col + 2u64}")
+                                if s.paused || row == 0u64 || !g.position.human || g.position.over || g.position.board[pit] == 0i32 || g.confirm_new { v.attr("disabled", "") }
+                                v.on_click(.TableMove(pit))
+                                v.span { v => v.class("mancala-stones"); v.attr("aria-hidden", "true")
+                                    for stone in 0..std.num.min(g.position.board[pit].to_u64(), 12u64) { v.el("i") { v => v.attr("style", "--stone:$stone") } }
+                                }
+                                v.span { v => v.text("${g.position.board[pit]}") }
+                            }
+                        }
+                    }
+                    v.div { v => v.class("mancala-store player"); v.attr("aria-label", "Your store: ${g.position.board[6u64]}"); v.text("${g.position.board[6u64]}") }
+                }
+                v.p { v => v.class("table-rules"); v.text("Your pits are below; your store is right. Pick a pit to sow counterclockwise, skipping their store. Finish in your store for another turn. Finish in your empty pit to capture it and the opposite stones (if any). When either row empties, sweep the rest into its owner's store. Most stones wins.") }
+            }
+            v.el("button") { v =>
+                v.attr("type", "button"); v.on_click(.TableNew); v.text("Rematch")
+                if s.paused { v.attr("disabled", "") }
+            }
+            if g.confirm_new {
+                v.div { v =>
+                    v.class("chess-confirm"); v.attr("id", "table-confirm")
+                    v.p { v => v.text("Start over? Your current match will be lost.") }
+                    v.el("button") { v => v.attr("type", "button"); v.on_click(.TableConfirm); v.text("Start new game") }
+                    v.el("button") { v => v.attr("type", "button"); v.on_click(.TableCancel); v.text("Keep playing") }
+                }
+            }
+        }
+    }
+}

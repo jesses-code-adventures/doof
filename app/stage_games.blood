@@ -1,10 +1,18 @@
 namespace bush
 
 @derive(Copy, Eq, web.Wire)
-pub enum StageGameKind { Chess }
+pub enum StageGameKind { Chess, Reversi, Mancala }
 
 // Each registered kind gets one placement attempt across the whole doof, not one per stage.
-pub const STAGE_GAME_KINDS: [StageGameKind; 1] = [.Chess]
+pub const STAGE_GAME_KINDS: [StageGameKind; 3] = [.Chess, .Reversi, .Mancala]
+
+pub fn game_name(kind: StageGameKind) -> str {
+    match kind { .Chess => "Chess", .Reversi => "Reversi", .Mancala => "Mancala" }
+}
+
+pub fn playing_kind(s: State, kind: StageGameKind) -> bool {
+    if s.playing_game is .Some(i) { s.games[i].kind == kind } else { false }
+}
 
 @derive(Copy, web.Wire)
 pub struct StageGame { pub kind: StageGameKind, pub stage: u64, pub pos: Point, pub yaw: f32, pub approach: Point }
@@ -18,9 +26,13 @@ pub fn stage_game_layout(stages: [Stage], paths: [Trail], crowds: [CrowdLayout],
     let out: Vec<StageGame> = []
     if stages.is_empty() { return out }
     for kind in STAGE_GAME_KINDS {
-        let first = std.num.min((hash(stages.len().to_f32(), 1621.0) * stages.len().to_f32()).to_u64(), stages.len() - 1u64)
-        let placed = for offset in 0..stages.len() {
+        let first = (std.num.min((hash(stages.len().to_f32(), 1621.0) * stages.len().to_f32()).to_u64(), stages.len() - 1u64) + out.len()) % stages.len()
+        let placed = for offset in 0..stages.len() * 2u64 {
             let i = (first + offset) % stages.len()
+            if offset < stages.len() {
+                let used = for other in out { if other.stage == i { break true } } else { false }
+                if used { continue }
+            }
             for side in [1.0f32, -1.0] {
                 let pos = crowd_world(stages[i], Point { x: side * 11.5, z: 9.0 })
                 let game = StageGame { kind, stage: i, pos, yaw: stages[i].yaw, approach: crowd_world(stages[i], Point { x: 0.0, z: 18.0 }) }

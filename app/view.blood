@@ -46,7 +46,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             v.attr("id", "world"); v.attr("tabindex", "0")
             v.attr("aria-label", "Australian bush at night. WASD or arrows to walk, mouse or drag to look, Q and E to turn. E near a game to sit down. Space to jump. F for video fullscreen near a screen. Escape to stand up or pause.")
         }
-        chess_view(s, mut v)
+        if playing_kind(s, .Reversi) { table_view(s, .Reversi, s.reversi, mut v) }
+        else if playing_kind(s, .Mancala) { table_view(s, .Mancala, s.mancala, mut v) }
+        else { chess_view(s, mut v) }
         for i in 0..s.album.songs.len() {
             if !s.album.songs[i].video.is_empty() {
                 v.el("video") { v =>
@@ -119,10 +121,10 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.span { v => v.text("buy: ${truck_menu(s.trucks[i].kind)}") }
                 }
             }
-            if nearby_game(s) is .Some(_) {
+            if nearby_game(s) is .Some(game_index) {
                 v.el("button") { v =>
                     v.attr("id", "play-game"); v.attr("type", "button"); v.class("game-hint"); v.on_click(.PlayGame)
-                    v.text("E · Sit down & play chess")
+                    v.text("E · Sit down & play ${game_name(s.games[game_index].kind)}")
                 }
             }
         }
@@ -173,9 +175,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 }
                 for i in 0..s.album.songs.len() {
                     v.el("button") { v =>
-                        for game in s.games { if game.stage == i { v.attr("data-game", "chess") } }
+                        for game in s.games { if game.stage == i { v.attr("data-game", game_name(game.kind).lower()) } }
                         v.attr("type", "button"); v.on_click(.Visit(i)); v.text(s.album.songs[i].title.clone())
-                        for game in s.games { if game.stage == i { v.text(" · Chess") } }
+                        for game in s.games { if game.stage == i { v.text(" · ${game_name(game.kind)}") } }
                     }
                 }
             }

@@ -16,6 +16,8 @@ pub struct State {
     pub playing_game: Option<u64> = .None
     pub game_return: Point = Point { x: 0.0, z: 18.0 }
     pub chess: ChessGame = ChessGame {}
+    pub reversi: TableGame = new_table_game(.Reversi)
+    pub mancala: TableGame = new_table_game(.Mancala)
     pub food: Option<Food> = .None
     pub near_truck: Option<u64> = .None
     pub food_buys: u64 = 0u64
@@ -85,7 +87,7 @@ pub struct State {
 }
 
 @derive(Eq)
-pub enum Msg { Enter, Pause, Volume, Mute, Quality, Lighting, Bite, PlayGame, LeaveGame, ChessSquare(u64), ChessPromote(i32), ChessNew, ChessConfirm, ChessCancel, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp, Host(str), Value(str) }
+pub enum Msg { Enter, Pause, Volume, Mute, Quality, Lighting, Bite, PlayGame, LeaveGame, ChessSquare(u64), ChessPromote(i32), ChessNew, ChessConfirm, ChessCancel, TableMove(u64), TableNew, TableConfirm, TableCancel, Visit(u64), Down, Move, Up, JoyDown, JoyMove, JoyUp, Host(str), Value(str) }
 
 pub fn new_state(raw: str) -> State {
     let a = parse_album(raw) catch { BadConfig { message } =>
@@ -196,26 +198,39 @@ pub fn on(mut s: State, move msg: Msg, ev: Event, mut cmds: web.Cmds<Msg>) -> bo
         },
         .LeaveGame => leave_game(mut s, mut cmds),
         .ChessSquare(square) => {
-            if s.playing_game is .Some(_) && !s.paused && chess_select(mut s.chess, square) && s.chess.promotion is .Some(_) {
+            if playing_kind(s, .Chess) && !s.paused && chess_select(mut s.chess, square) && s.chess.promotion is .Some(_) {
                 port(mut cmds, r#"{"kind":"game-focus"}"#)
             }
         },
         .ChessPromote(piece) => {
-            if s.playing_game is .Some(_) && !s.paused && !s.chess.confirm_new && s.chess.promotion is .Some(m) {
+            if playing_kind(s, .Chess) && !s.paused && !s.chess.confirm_new && s.chess.promotion is .Some(m) {
                 let _ = chess_play(mut s.chess, ChessMove { from: m.from, to: m.to, promotion: piece })
                 port(mut cmds, r#"{"kind":"game-focus"}"#)
             }
         },
         .ChessNew => {
-            if s.playing_game is .Some(_) && !s.paused {
+            if playing_kind(s, .Chess) && !s.paused {
                 if s.chess.moves.is_empty() || s.chess.result != .Playing { s.chess = new_chess() }
                 else { s.chess.confirm_new = true }
             }
         },
         .ChessConfirm => {
-            if s.playing_game is .Some(_) && !s.paused && s.chess.confirm_new { s.chess = new_chess() }
+            if playing_kind(s, .Chess) && !s.paused && s.chess.confirm_new { s.chess = new_chess() }
         },
         .ChessCancel => s.chess.confirm_new = false,
+        .TableMove(square) => {
+            if !s.paused {
+                if playing_kind(s, .Reversi) && s.reversi.position.human { let _ = table_play(mut s.reversi, .Reversi, square) }
+                if playing_kind(s, .Mancala) && s.mancala.position.human { let _ = table_play(mut s.mancala, .Mancala, square) }
+            }
+        },
+        .TableNew | .TableConfirm | .TableCancel => {
+            if !s.paused {
+                if playing_kind(s, .Reversi) { table_rematch(mut s.reversi, .Reversi, msg) }
+                if playing_kind(s, .Mancala) { table_rematch(mut s.mancala, .Mancala, msg) }
+                port(mut cmds, r#"{"kind":"game-focus"}"#)
+            }
+        },
         .Host(_) | .Value(_) => {},
         .Volume => {
             let v = std.num.parse_f64(ev.value) ?? 45.0
@@ -398,7 +413,9 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         let game_changed = false
         if s.entered && !s.paused && !s.fullscreen {
             walk(mut s, dt); step_lights(mut s, dt)
-            if s.playing_game is .Some(_) { game_changed = chess_think(mut s.chess) }
+            if playing_kind(s, .Chess) { game_changed = chess_think(mut s.chess) }
+            if playing_kind(s, .Reversi) { game_changed = table_think(mut s.reversi, .Reversi) }
+            if playing_kind(s, .Mancala) { game_changed = table_think(mut s.mancala, .Mancala) }
         }
         s.audio_elapsed += dt; s.hud_elapsed += dt
         if s.audio_elapsed >= 0.08 { s.audio_elapsed = 0.0; if s.entered { sound(s, mut cmds) } }
@@ -486,9 +503,9 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
         else if p.event == "resume" { enter(mut s, mut cmds); return true }
         else if p.event == "pause" { pause(mut s, mut cmds); return true }
         else if p.event == "game-leave" { leave_game(mut s, mut cmds); return true }
-        else if p.event == "game-drag-start" && s.playing_game is .Some(_) && !s.paused {
+        else if p.event == "game-drag-start" && playing_kind(s, .Chess) && !s.paused {
             return chess_drag_start(mut s.chess, std.num.parse_u64(p.data) ?? 64u64)
-        } else if p.event == "game-drag-end" && s.playing_game is .Some(_) && !s.paused {
+        } else if p.event == "game-drag-end" && playing_kind(s, .Chess) && !s.paused {
             let from = std.num.parse_u64(part(p.data, ",", 0u64)) ?? 64u64
             let to = std.num.parse_u64(part(p.data, ",", 1u64)) ?? 64u64
             let moved = chess_drop(mut s.chess, from, to)
@@ -498,7 +515,7 @@ pub fn notify(mut s: State, kind: u32, req: u32, payload: str, mut cmds: web.Cmd
             if s.chess.promotion is .None { s.chess.selected = .None }
             return true
         }
-        else if p.event == "game-focus" && s.playing_game is .Some(_) {
+        else if p.event == "game-focus" && playing_kind(s, .Chess) {
             let i = std.num.parse_u64(p.data) ?? 64u64
             if i < 64u64 { s.chess.focus = i; return true }
         } else if p.event == "look" && !s.paused && s.playing_game is .None {

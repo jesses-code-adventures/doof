@@ -178,7 +178,7 @@ function focusGame(rig) {
   queueMicrotask(() => {
     if (!rig.gameActive || rig.paused) return;
     const game = rig.el.querySelector("#stage-game");
-    (game?.querySelector("#chess-promotion button") || game?.querySelector(".chess-square[tabindex='0']:not(:disabled)") || game?.querySelector("#chess-leave"))?.focus();
+    (game?.querySelector("#chess-promotion button, #table-confirm button") || game?.querySelector(".chess-square[tabindex='0']:not(:disabled)") || game?.querySelector(".table-game button:not(:disabled):not(.table-close)") || game?.querySelector("#chess-leave, .table-close"))?.focus();
   });
 }
 

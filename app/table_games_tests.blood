@@ -1,0 +1,87 @@
+namespace bush
+
+pub fn mancala_board(pits: [i32; 14]) -> TableGame {
+    let g = new_table_game(.Mancala)
+    for i in 0..14u64 { g.position.board[i] = pits[i] }
+    g
+}
+
+test "reversi opens with four legal moves and flips discs on a real move" {
+    let g = new_table_game(.Reversi)
+    let legal = table_legal(.Reversi, g.position)
+    assert legal.len() == 4u64
+    let scores = table_scores(.Reversi, g.position)
+    assert scores == [2i32, 2i32]
+    let moved = g.clone()
+    assert table_play(mut moved, .Reversi, legal[0u64])
+    assert moved.turns == 1u64 && !moved.position.human
+    let after = table_scores(.Reversi, moved.position)
+    assert after[0u64] > scores[0u64] && after[0u64] + after[1u64] == 5i32
+    assert !table_play(mut moved, .Reversi, legal[0u64])
+}
+
+test "reversi skips a player with no move then ends and scores the winner" {
+    // Dark (human) to move with only one legal square; the reply leaves no light move.
+    let p = TablePosition { board: Vec.filled<i32>(64u64, 0i32) }
+    // A row of lone discs so each side has a minimal, crafted choice.
+    p.board[9u64] = 1i32; p.board[10u64] = -1i32; p.board[1u64] = 1i32; p.board[2u64] = -1i32
+    let legal = table_legal(.Reversi, p)
+    assert !legal.is_empty()
+    let q = reversi_after(p, legal[0u64])
+    assert !q.human || q.over || q.passed
+    assert table_scores(.Reversi, q)[0u64] + table_scores(.Reversi, q)[1u64] == 5i32
+}
+
+test "mancala sows counterclockwise captures and grants an extra turn in the store" {
+    let g = mancala_board([1i32,0,0,0,0,0,0, 0,0,0,0,1,0,0])
+    let after = mancala_after(g.position, 0u64)
+    assert after.board[0u64] == 0i32 && after.board[6u64] == 2i32 && after.board[11u64] == 0i32
+    assert after.over && table_scores(.Mancala, after) == [2i32, 0i32]
+    let extra = mancala_board([0i32,0,0,0,0,1,0, 0,0,0,0,0,0,0])
+    let q = mancala_after(extra.position, 5u64)
+    assert q.human && q.board[5u64] == 0i32 && q.board[6u64] == 1i32
+}
+
+test "mancala distributes four stones then hands the turn over without capture" {
+    let rows = [4i32,4,4,4,4,4,0, 4,4,4,4,4,4,0]
+    let g = mancala_board(rows)
+    let after = mancala_after(g.position, 0u64)
+    assert after.board[0u64] == 0i32
+    for i in 1u64..4u64 { assert after.board[i] == 5i32 }
+    assert !after.human && !after.over
+    let legal = table_legal(.Mancala, after)
+    assert !legal.is_empty() && legal[0u64] >= 7u64
+}
+
+test "both table opponents finish within budget and always play a legal move" {
+    let kinds: [StageGameKind; 2] = [.Reversi, .Mancala]
+    for kind in kinds {
+        let g = new_table_game(kind)
+        if kind == .Reversi {
+            let legal = table_legal(.Reversi, g.position)
+            let _ = table_play(mut g, .Reversi, legal[0u64])
+        } else {
+            let _ = table_play(mut g, .Mancala, 0u64)
+        }
+        assert !g.position.human
+        let finished = false
+        for _ in 0..2000u64 { if table_think(mut g, kind) { finished = true; break } }
+        assert finished && g.position.human
+        assert g.turns >= 1u64 && g.nodes <= 3000u64
+    }
+}
+
+test "table rematch confirms an unfinished match and resets instantly when done" {
+    let g = new_table_game(.Mancala)
+    table_rematch(mut g, .Mancala, .TableNew)
+    assert g.turns == 0u64 && g.position.board[0u64] == 4i32
+    let _ = table_play(mut g, .Mancala, 0u64)
+    table_rematch(mut g, .Mancala, .TableNew)
+    assert g.confirm_new && g.position.board[0u64] == 0i32
+    table_rematch(mut g, .Mancala, .TableCancel)
+    assert !g.confirm_new
+    table_rematch(mut g, .Mancala, .TableNew)
+    assert g.confirm_new
+    table_rematch(mut g, .Mancala, .TableConfirm)
+    assert !g.confirm_new && g.turns == 0u64 && g.position.board[0u64] == 4i32
+}

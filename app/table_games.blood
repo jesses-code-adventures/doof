@@ -1,0 +1,219 @@
+namespace bush
+
+// Both boards use positive counters for the player and a fixed computer-side evaluation.
+@derive(web.Wire)
+pub struct TablePosition {
+    pub board: Vec<i32>
+    pub human: bool = true
+    pub over: bool = false
+    pub passed: bool = false
+}
+
+@derive(web.Wire)
+pub struct TableNode {
+    pub position: TablePosition
+    pub moves: Vec<u64>
+    pub incoming: Option<u64>
+    pub depth: u64
+    pub next: u64 = 0u64
+    pub best: i32
+    pub best_move: Option<u64> = .None
+    pub alpha: i32
+    pub beta: i32
+}
+
+@derive(web.Wire)
+pub struct TableGame {
+    pub position: TablePosition
+    pub turns: u64 = 0u64
+    pub last: Option<u64> = .None
+    pub confirm_new: bool = false
+    pub stack: Vec<TableNode> = []
+    pub nodes: u64 = 0u64
+    pub depth: u64 = 1u64
+    pub best: Option<u64> = .None
+}
+
+pub fn new_table_game(kind: StageGameKind) -> TableGame {
+    let board = Vec.filled<i32>(if kind == .Reversi { 64u64 } else { 14u64 }, 0i32)
+    if kind == .Reversi {
+        board[27u64] = -1i32; board[28u64] = 1i32; board[35u64] = 1i32; board[36u64] = -1i32
+    } else {
+        for i in 0..14u64 { if i != 6u64 && i != 13u64 { board[i] = 4i32 } }
+    }
+    TableGame { position: TablePosition { board: move board } }
+}
+
+pub fn reversi_flips(p: TablePosition, square: u64) -> Vec<u64> {
+    let flips: Vec<u64> = []
+    if square >= 64u64 || p.board[square] != 0i32 { return flips }
+    let side = if p.human { 1i32 } else { -1i32 }
+    for dy in [-1i32, 0i32, 1i32] {
+        for dx in [-1i32, 0i32, 1i32] {
+            if dx == 0i32 && dy == 0i32 { continue }
+            let x = (square % 8u64).to_i32() + dx; let y = (square / 8u64).to_i32() + dy
+            let line: Vec<u64> = []
+            while x >= 0i32 && x < 8i32 && y >= 0i32 && y < 8i32 {
+                let i = (y * 8i32 + x).to_u64()
+                if p.board[i] == 0i32 { break }
+                if p.board[i] == side {
+                    for f in line { flips.push(f) }
+                    break
+                }
+                line.push(i); x += dx; y += dy
+            }
+        }
+    }
+    flips
+}
+
+pub fn table_legal(kind: StageGameKind, p: TablePosition) -> Vec<u64> {
+    let moves: Vec<u64> = []
+    if p.over { return moves }
+    if kind == .Reversi {
+        for i in 0..64u64 { if !reversi_flips(p, i).is_empty() { moves.push(i) } }
+    } else {
+        let start = if p.human { 0u64 } else { 7u64 }
+        for i in start..start + 6u64 { if p.board[i] > 0i32 { moves.push(i) } }
+    }
+    moves
+}
+
+pub fn reversi_after(p: TablePosition, square: u64) -> TablePosition {
+    let q = p.clone()
+    let side = if p.human { 1i32 } else { -1i32 }
+    for i in reversi_flips(p, square) { q.board[i] = side }
+    q.board[square] = side; q.human = !p.human; q.passed = false
+    if table_legal(.Reversi, q).is_empty() {
+        q.human = p.human; q.passed = true
+        if table_legal(.Reversi, q).is_empty() { q.over = true }
+    }
+    q
+}
+
+// Kalah ring: player's six pits then store, opponent's six pits then store.
+pub fn mancala_after(p: TablePosition, pit: u64) -> TablePosition {
+    let q = p.clone()
+    let store = if p.human { 6u64 } else { 13u64 }
+    let skip = if p.human { 13u64 } else { 6u64 }
+    let stones = q.board[pit]; q.board[pit] = 0i32
+    let i = pit
+    while stones > 0i32 {
+        i = (i + 1u64) % 14u64
+        if i == skip { continue }
+        q.board[i] += 1i32; stones -= 1i32
+    }
+    let own = if p.human { i < 6u64 } else { i >= 7u64 && i < 13u64 }
+    if own && q.board[i] == 1i32 && q.board[12u64 - i] > 0i32 {
+        q.board[store] += q.board[12u64 - i] + 1i32
+        q.board[12u64 - i] = 0i32; q.board[i] = 0i32
+    }
+    q.human = if i == store { p.human } else { !p.human }
+    let human = 0i32; let computer = 0i32
+    for j in 0..6u64 { human += q.board[j]; computer += q.board[j + 7u64] }
+    if human == 0i32 || computer == 0i32 {
+        q.over = true; q.board[6u64] += human; q.board[13u64] += computer
+        for j in 0..6u64 { q.board[j] = 0i32; q.board[j + 7u64] = 0i32 }
+    }
+    q
+}
+
+pub fn table_after(kind: StageGameKind, p: TablePosition, square: u64) -> TablePosition {
+    if kind == .Reversi { reversi_after(p, square) } else { mancala_after(p, square) }
+}
+
+pub fn table_scores(kind: StageGameKind, p: TablePosition) -> [i32; 2] {
+    if kind == .Mancala { return [p.board[6u64], p.board[13u64]] }
+    let human = 0i32; let computer = 0i32
+    for disc in p.board { if disc > 0i32 { human += 1i32 } else if disc < 0i32 { computer += 1i32 } }
+    [human, computer]
+}
+
+pub fn table_evaluation(kind: StageGameKind, p: TablePosition) -> i32 {
+    let scores = table_scores(kind, p)
+    if p.over { return (scores[1u64] - scores[0u64]) * 10000i32 }
+    if kind == .Mancala {
+        let score = (scores[1u64] - scores[0u64]) * 30i32
+        for i in 0..6u64 { score += p.board[i + 7u64] - p.board[i] }
+        return score
+    }
+    let score = 0i32
+    for i in 0..64u64 {
+        let x = i % 8u64; let y = i / 8u64
+        let corner = (x == 0u64 || x == 7u64) && (y == 0u64 || y == 7u64)
+        let near = (x <= 1u64 || x >= 6u64) && (y <= 1u64 || y >= 6u64)
+        let weight = if corner { 120i32 } else if near { -30i32 } else if x == 0u64 || x == 7u64 || y == 0u64 || y == 7u64 { 12i32 } else { 2i32 }
+        score -= p.board[i] * weight
+    }
+    let other = p.clone(); other.human = !p.human
+    let mobility = table_legal(kind, p).len().to_i32() - table_legal(kind, other).len().to_i32()
+    score + mobility * (if p.human { -5i32 } else { 5i32 })
+}
+
+pub fn table_play(mut g: TableGame, kind: StageGameKind, square: u64) -> bool {
+    if g.confirm_new || g.position.over { return false }
+    let allowed = for m in table_legal(kind, g.position) { if square == m { break true } } else { false }
+    if !allowed { return false }
+    g.position = table_after(kind, g.position, square)
+    g.last = .Some(square); g.turns += 1u64
+    g.stack.clear(); g.nodes = 0u64; g.depth = 1u64; g.best = .None
+    true
+}
+
+pub fn table_search_node(kind: StageGameKind, p: TablePosition, depth: u64, incoming: Option<u64>, alpha: i32, beta: i32) -> TableNode {
+    let moves = if depth == 0u64 || p.over { [] } else { table_legal(kind, p) }
+    let best = if moves.is_empty() { table_evaluation(kind, p) } else if p.human { 10000000i32 } else { -10000000i32 }
+    TableNode { position: p.clone(), moves: move moves, incoming, depth, best, alpha, beta }
+}
+
+// Iterative alpha-beta: 32 stack transitions/frame and 3,000 nodes/reply, including extra turns.
+pub fn table_think(mut g: TableGame, kind: StageGameKind) -> bool {
+    if g.position.human || g.position.over || g.confirm_new { return false }
+    for _ in 0..32u64 {
+        if g.nodes >= 3000u64 { return table_play(mut g, kind, g.best ?? table_legal(kind, g.position)[0u64]) }
+        if g.stack.is_empty() {
+            g.stack.push(table_search_node(kind, g.position, g.depth, .None, -10000000i32, 10000000i32))
+            g.nodes += 1u64; continue
+        }
+        let node = g.stack.pop() catch { std.NotFound {} => return false }
+        if node.next >= node.moves.len() || node.alpha >= node.beta {
+            if g.stack.is_empty() {
+                g.best = node.best_move
+                if g.depth >= (if kind == .Reversi { 3u64 } else { 6u64 }) {
+                    return table_play(mut g, kind, g.best ?? table_legal(kind, g.position)[0u64])
+                }
+                g.depth += 1u64
+            } else {
+                let i = g.stack.len() - 1u64
+                if (g.stack[i].position.human && node.best < g.stack[i].best) || (!g.stack[i].position.human && node.best > g.stack[i].best) {
+                    g.stack[i].best = node.best; g.stack[i].best_move = node.incoming
+                }
+                if g.stack[i].position.human { g.stack[i].beta = std.num.min(g.stack[i].beta, node.best) }
+                else { g.stack[i].alpha = std.num.max(g.stack[i].alpha, node.best) }
+            }
+        } else {
+            let m = node.moves[node.next]; node.next += 1u64
+            let child = table_search_node(kind, table_after(kind, node.position, m), node.depth - 1u64, .Some(m), node.alpha, node.beta)
+            g.stack.push(move node); g.stack.push(move child); g.nodes += 1u64
+        }
+    }
+    false
+}
+
+pub fn table_status(kind: StageGameKind, g: TableGame) -> str {
+    let scores = table_scores(kind, g.position)
+    if g.position.over {
+        return "${if scores[0u64] > scores[1u64] { "You win!" } else if scores[0u64] < scores[1u64] { "Your opponent wins." } else { "Draw." }} · ${scores[0u64]}–${scores[1u64]}"
+    }
+    let turn = if g.position.human { "Your turn" } else { "Opponent thinking…" }
+    let note = if g.position.passed { " · No legal move: other side passes" }
+        else if kind == .Mancala && g.turns > 0u64 && g.last is .Some(pit) && (pit < 6u64) == g.position.human { " · Extra turn" } else { "" }
+    "$turn$note · You ${scores[0u64]} : ${scores[1u64]} opponent"
+}
+
+pub fn table_rematch(mut g: TableGame, kind: StageGameKind, msg: Msg) {
+    if msg is .TableCancel { g.confirm_new = false }
+    else if msg is .TableConfirm { if g.confirm_new { g = new_table_game(kind) } }
+    else if g.turns == 0u64 || g.position.over { g = new_table_game(kind) }
+    else { g.confirm_new = true }
+}

@@ -6,11 +6,15 @@ test "stage games are deterministic unique across the doof and clear of routes a
         for i in 0..count { songs.push(Song { title: "Stage $i" }) }
         let raw = std.json.encode(Album { title: "Night", artist: "", songs: move songs })
         let a = new_state(raw); let b = new_state(raw)
-        assert a.games.len() == (if count == 0u64 { 0u64 } else { 1u64 })
+        if count == 0u64 { assert a.games.is_empty() } else { assert a.games.len() >= 1u64 && a.games.len() <= 3u64 }
+        if count >= 3u64 { assert a.games.len() == 3u64 }
         assert a.games.len() == b.games.len()
+        let kinds: Vec<StageGameKind> = []
         for i in 0..a.games.len() {
             let game = a.games[i]
-            assert game.kind == .Chess && game.pos == b.games[i].pos && game.stage == b.games[i].stage
+            assert !kinds.contains(game.kind)
+            kinds.push(game.kind)
+            assert game.pos == b.games[i].pos && game.stage == b.games[i].stage && game.kind == b.games[i].kind
             assert game.stage < count && distance(game.pos, a.stages[game.stage].center) < FULL_RADIUS - 3.0
             assert !vegetation_clear(game.pos, a.stages, a.paths, a.camps, a.games)
             for path in a.paths { assert trail_distance(game.pos, path) >= 5.0 }
